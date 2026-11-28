@@ -101,7 +101,7 @@ def test_get_category_total_items_from_selector():
 def test_get_category_total_items_fallback_to_tile_count():
     # GIVEN: the product count is only available from tile elements on the page
     driver = DummyWebDriverHarness()
-    driver._category_total_script_response = "wc-product-tile:42"
+    driver._category_total_script_response = "product-tiles:42"
 
     # WHEN: the category total is retrieved
     total = driver.get_category_total_items()
@@ -203,9 +203,9 @@ def test_get_category_total_items_returns_none_when_script_returns_none():
 
 
 def test_get_category_total_items_returns_none_for_malformed_tile_count():
-    # GIVEN: the wc-product-tile fallback value is not a valid integer
+    # GIVEN: the tile-count fallback value is not a valid integer
     driver = DummyWebDriverHarness()
-    driver._category_total_script_response = "wc-product-tile:abc"
+    driver._category_total_script_response = "product-tiles:abc"
 
     # WHEN: the category total is retrieved
     total = driver.get_category_total_items()

@@ -451,10 +451,78 @@ def test_parse_bare_unit_fragment_is_not_a_unit_price(product_parser):
 
 def test_parse_bulleted_promoted_tag_not_used_as_name(product_parser):
     # GIVEN: text where a "• Promoted" tag follows the product name
-    text = "$3.00\n$1.71 / 100G\nTest Cereal 500g\n• Promoted\nAdd to cart\nSave to list"
+    text = (
+        "$3.00\n$1.71 / 100G\nTest Cereal 500g\n• Promoted\nAdd to cart\nSave to list"
+    )
 
     # WHEN: the text is parsed
     parsed = product_parser.parse(text)
 
     # THEN: the product name is the real name, not the tag
     assert parsed["name"] == "Test Cereal 500g"
+
+
+# ============================================================
+# V2 Tile Text (from 8 Nov 2026)
+# ============================================================
+
+
+def test_parse_v2_tile_text(product_parser):
+    # GIVEN: v2 tile text, with "$" and the amount on separate lines and the
+    # buttons labelled "Lists" and "Add"
+    text = (
+        "Everyday Low Price\n$\n20.00\n$2.22 / 100G\n"
+        "Karicare 2 Gentle Nutrition Baby Formula 900g\nPromoted\nLists\nAdd"
+    )
+
+    # WHEN: the text is parsed
+    parsed = product_parser.parse(text)
+
+    # THEN: all fields are extracted
+    assert parsed["name"] == "Karicare 2 Gentle Nutrition Baby Formula 900g"
+    assert parsed["price"] == "$20.00"
+    assert parsed["unit_price"] == "$2.22 / 100G"
+    assert parsed["missing_fields"] == []
+
+
+def test_parse_v2_add_label_does_not_cut_a_name_starting_with_add(product_parser):
+    # GIVEN: v2 tile text for a product whose name starts with "Add"
+    text = "$\n4.00\n$1.00 / 100G\nAdditive Free Ham 400g\nLists\nAdd"
+
+    # WHEN: the text is parsed
+    parsed = product_parser.parse(text)
+
+    # THEN: the name is still found
+    assert parsed["name"] == "Additive Free Ham 400g"
+
+
+def test_parse_v2_multi_buy_drops_the_unit_price_run_into_it(product_parser):
+    # GIVEN: a multi-buy offer whose own unit price runs straight into it
+    text = (
+        "$\n10.50\n$16.41 / 1KG\n2 for $16$12.50 / 1KG\n"
+        "Chicken Tenderloins 640g\nLists\nAdd"
+    )
+
+    # WHEN: the text is parsed
+    parsed = product_parser.parse(text)
+
+    # THEN: the promotion is the offer alone and the unit price the regular one
+    assert parsed["promotion"] == "2 for $16"
+    assert parsed["unit_price"] == "$16.41 / 1KG"
+    assert parsed["price"] == "$10.50"
+
+
+def test_parse_v2_out_of_stock_tile_without_lists_label(product_parser):
+    # GIVEN: v2 text for an out-of-stock tile, as rendered live where the
+    # "Lists" label is hidden, so "Similar" is the only button label
+    text = (
+        "Est. restock 18/11/26\nHuggies Ultra Dry Nappies Girls Size 6 60 pack\n"
+        "4.5\n(821)\nSimilar"
+    )
+
+    # WHEN: the text is parsed
+    parsed = product_parser.parse(text)
+
+    # THEN: the button label is not taken as the name, and no price is invented
+    assert parsed["name"] == "Huggies Ultra Dry Nappies Girls Size 6 60 pack"
+    assert parsed["price"] == ""

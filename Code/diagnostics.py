@@ -6,12 +6,15 @@ retries behave. The functions take the Selenium driver as an argument so they
 can be tested with doubles. Failure captures live in `Code/failure_capture.py`.
 """
 
+import json
 import shutil
 import sys
 from collections.abc import Callable, Iterable
 from typing import Any
 
 import psutil
+
+from Code.product_tiles import PRODUCT_TILE_SELECTOR
 
 SHM_PATH = "/dev/shm"
 
@@ -49,13 +52,13 @@ PAGE_PROBE_SCRIPT = """
 var mem = performance.memory || {};
 function val(v) { return typeof v === 'number' ? v : null; }
 return {
-    tiles_dom: document.getElementsByTagName('wc-product-tile').length,
+    tiles_dom: document.querySelectorAll(TILE_SELECTOR).length,
     dom_nodes: document.getElementsByTagName('*').length,
     js_heap_used: val(mem.usedJSHeapSize),
     js_heap_total: val(mem.totalJSHeapSize),
     js_heap_limit: val(mem.jsHeapSizeLimit)
 };
-"""
+""".replace("TILE_SELECTOR", json.dumps(PRODUCT_TILE_SELECTOR))
 
 DRIVER_INFO_SCRIPT = "return navigator.userAgent;"
 
