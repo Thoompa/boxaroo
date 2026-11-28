@@ -15,8 +15,13 @@ from pathlib import Path
 import pytest
 
 from Code import woolworths_category_source
+from Code.product_parser import ProductParser
 from Code.web_driver import PRODUCT_GRID_TILE_SELECTOR, WebDriver
-from Tests.test_helpers import DummyLogger, make_woolworths_category_source
+from Tests.test_helpers import (
+    DummyLogger,
+    make_woolworths_category_data_normaliser,
+    make_woolworths_category_source,
+)
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "dom"
 STABLE_CATEGORIES = ["fruit-veg", "dairy-eggs-fridge", "pantry", "bakery"]
@@ -225,28 +230,47 @@ def test_category_total_reads_zero_from_a_page_that_has_not_loaded(saved_page):
 # Product tiles
 # ============================================================
 
-# Tiles are custom elements, so only their count and location matter here. The
-# wrapper classes are those of the live category page (checked 25 Oct 2026),
-# where "Most Popular" is a horizontal-mode carousel of unrelated products
-# beside the product grid.
-PRODUCT_GRID_MARKUP = """
+# Two tile markups. Legacy (to Nov 2026): each tile is a wc-product-tile custom
+# element inside a product-tile_component_product-tile__* div. V2 (from 8 Nov
+# 2026): that div holds the product itself. The wrapper classes are those of the
+# live category page, where "Most Popular" is a horizontal-mode carousel of
+# unrelated products beside the product grid.
+GRID_OPEN = """
 <div class="grid-mode_component_grid-collection-container__2dKAg grid-mode_component_no-title__1EhBp">
   <div class="grid-v2 grid-mode_component_scrollable-content__O07_H grid-mode_component_grid-product__Flts8">
-    <div class="product-tile_component_product-tile__rcGmj"><wc-product-tile id="grid-1"></wc-product-tile></div>
-    <div class="product-tile_component_product-tile__rcGmj"><wc-product-tile id="grid-2"></wc-product-tile></div>
-    <div class="product-tile_component_product-tile__rcGmj"><wc-product-tile id="grid-3"></wc-product-tile></div>
-  </div>
-</div>
 """
-CAROUSEL_MARKUP = """
+GRID_CLOSE = "</div></div>"
+CAROUSEL_OPEN = """
 <div class="horizontal-mode_component_container__Nnw_7">
   <div class="horizontal-mode_component_header-container__EaBRO"><h2>Most Popular</h2></div>
   <div class="horizontal-mode_component_card-list__2fbaN">
-    <div class="horizontal-mode_component_card__0LpcI"><wc-product-tile id="popular-1"></wc-product-tile></div>
-    <div class="horizontal-mode_component_card__0LpcI"><wc-product-tile id="popular-2"></wc-product-tile></div>
-  </div>
-</div>
 """
+CAROUSEL_CLOSE = "</div></div>"
+
+
+def legacy_tile(tile_id):
+    return (
+        '<div class="product-tile_component_product-tile__rcGmj">'
+        f'<wc-product-tile id="{tile_id}"></wc-product-tile></div>'
+    )
+
+
+def v2_tile(tile_id):
+    return (
+        f'<div id="{tile_id}" class="product-tile_component_product-tile__KXWs5 '
+        'product-tile_component_format-card__l4syi">'
+        '<div class="product-tile_component_container__5xeBJ">Tile</div></div>'
+    )
+
+
+def grid_and_carousel(make_tile):
+    grid = GRID_OPEN + "".join(make_tile(f"grid-{n}") for n in (1, 2, 3)) + GRID_CLOSE
+    carousel = (
+        CAROUSEL_OPEN
+        + "".join(make_tile(f"popular-{n}") for n in (1, 2))
+        + CAROUSEL_CLOSE
+    )
+    return grid, carousel
 
 
 def tile_ids(browser, selector):
@@ -257,31 +281,81 @@ def tile_ids(browser, selector):
     )
 
 
+def tile_reader(selenium_driver):
+    """A WebDriver using the test browser, without starting a second Chrome."""
+    reader = WebDriver.__new__(WebDriver)
+    reader.driver = selenium_driver
+    reader.logger = DummyLogger()
+    return reader
+
+
+@pytest.mark.parametrize("make_tile", [legacy_tile, v2_tile], ids=["legacy", "v2"])
 @pytest.mark.parametrize(
-    "markup",
-    [
-        CAROUSEL_MARKUP + PRODUCT_GRID_MARKUP,
-        PRODUCT_GRID_MARKUP + CAROUSEL_MARKUP,
-    ],
-    ids=["carousel-first", "grid-first"],
+    "carousel_first", [True, False], ids=["carousel-first", "grid-first"]
 )
-def test_product_grid_selector_leaves_out_carousel_tiles(saved_page, markup):
+def test_product_grid_selector_leaves_out_carousel_tiles(
+    saved_page, make_tile, carousel_first
+):
     # GIVEN: a category page with a product grid and a "Most Popular" carousel
-    browser = saved_page(markup)
+    grid, carousel = grid_and_carousel(make_tile)
+    browser = saved_page(carousel + grid if carousel_first else grid + carousel)
 
     # WHEN: tiles are selected with the product grid selector
     ids = tile_ids(browser, PRODUCT_GRID_TILE_SELECTOR)
 
-    # THEN: only the grid's tiles are found
+    # THEN: only the grid's tiles are found, each once (a legacy tile's wrapper
+    # div is not counted as a tile of its own)
     assert ids == ["grid-1", "grid-2", "grid-3"]
 
 
-def test_category_total_counts_only_grid_tiles_when_no_count_is_shown(saved_page):
+def test_product_grid_selector_reads_a_page_mixing_both_markups(saved_page):
+    # GIVEN: a grid holding a legacy tile and a v2 tile
+    browser = saved_page(GRID_OPEN + legacy_tile("old") + v2_tile("new") + GRID_CLOSE)
+
+    # WHEN: tiles are selected with the product grid selector
+    ids = tile_ids(browser, PRODUCT_GRID_TILE_SELECTOR)
+
+    # THEN: both are found, once each
+    assert ids == ["old", "new"]
+
+
+@pytest.mark.parametrize("make_tile", [legacy_tile, v2_tile], ids=["legacy", "v2"])
+def test_category_total_counts_only_grid_tiles_when_no_count_is_shown(
+    saved_page, make_tile
+):
     # GIVEN: a page with no result count, a product grid and a carousel
-    browser = saved_page(CAROUSEL_MARKUP + PRODUCT_GRID_MARKUP)
+    grid, carousel = grid_and_carousel(make_tile)
+    browser = saved_page(carousel + grid)
 
     # WHEN: the total is read
     total = read_total(browser)
 
     # THEN: the carousel tiles are not counted
     assert total == 3
+
+
+def test_product_tiles_are_read_from_current_markup(saved_page, selenium_driver):
+    # GIVEN: a capture of the current product grid (v2 tiles, first 4 kept)
+    saved_page(FIXTURE_DIR / "product_grid_current.html")
+    reader = tile_reader(selenium_driver)
+
+    normaliser = make_woolworths_category_data_normaliser(
+        product_parser=ProductParser(DummyLogger())
+    )
+
+    # WHEN: the tiles are found, read and parsed as during a scrape
+    payloads = [
+        {
+            "text": reader._extract_text_from_product_element(tile),
+            "urls": reader._extract_urls_from_product_element(tile),
+        }
+        for tile in reader._find_product_tiles()
+    ]
+    result = normaliser._get_products_data(payloads)
+
+    # THEN: every tile gives a complete product with its stockcode
+    assert len(result["products"]) == 4
+    assert result["incomplete_items"] == []
+    for name, price, unit_price, _promotion, sku in result["products"]:
+        assert name and price.startswith("$") and "/" in unit_price
+        assert sku.isdigit()

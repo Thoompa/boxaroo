@@ -1,28 +1,56 @@
 # Known issues
 
-Findings from analysing the run logs in `Logs/odyssey/` (47 files, 15 May – 1 Oct 2026, 284 single-category runs, ~737k rows stored, ~515 h of scraping). Only logs were reviewed, never the CSVs, so row-level data quality is unverified. Update status here as items are fixed.
+Findings from analysing the run logs in `Logs/odyssey/` (47 files, 15 May – 1 Oct 2026, 284 single-category runs, ~737k rows stored, ~515 h of scraping). Only logs were reviewed for that period, never the CSVs, so row-level data quality before 21 Oct is unverified. A second review on 10 Nov covered the logs through 8 Nov and the CSVs and status files for 21 Oct – 4 Nov; its findings are marked "10 Nov review". Update status here as items are fixed.
 
 ## Background facts
 
 - A "page" is 36 products, but the DOM holds ~72 tiles per page (~2x duplicates). Dedupe in `woolworths_category_data_normaliser.py` hides this, so scraped counts are right but each page does about twice the extraction work needed.
 - Woolworths caps a category at 10,000 results (278 pages x 36). Home-lifestyle, cleaning-maintenance, baby, pet, personal-care and beauty all hit it, so "found" cannot tell you whether those are complete.
-- Scheduled cadence: Wednesday (~8 categories) and Thursday (~10), one headless process per category.
-- Big categories take 4-6 hours each. The latest Wed/Thu batches (30 Sep, 1 Oct) had 7 of 19 categories short or empty.
+- Scheduled cadence: through 22 Oct, Wednesday (~8 categories) and Thursday (~10), one headless process per category. The 28 Oct and 4 Nov batches ran all 19 categories on Wednesday from 08:00, finishing in about four hours because most categories failed early.
+- Big categories take 4-6 hours each when healthy (~65-70 s per page, 278 pages). The 30 Sep / 1 Oct batches had 7 of 19 categories short or empty.
+- Rows stored per weekly batch: ~51k (23/24 Sep), ~57k (21/22 Oct), ~6.7k (28 Oct), ~6.3k (4 Nov), 0 (15 Nov), 0 so far (18 Nov).
 
 ## Open issues (highest priority first)
+
+0. **Yield collapse since 22 Oct (10 Nov review).** Batches now store about a tenth of a normal week and nothing longer than 41 pages has completed since 22 Oct (before, 278 pages ran in one driver). Roadmap T0 gates everything else on this.
+   - 28 Oct: 1 of 19 complete (deli); 12 failed on page 1 (tile-wait `TimeoutException` about 17 s after the total was read), 6 `tab crashed` after 7-40 pages.
+   - 4 Nov: 4 of 19 complete (poultry-meat-seafood, dinner, bakery, deli; all 29 pages or fewer); 6 page-1 timeouts, 4 start-up `ReadTimeoutError` (120 s), 3 `tab crashed` (pages 16, 17, 29), 2 mid-run timeouts (pages 16, 21).
+   - 8 Nov (manual, beer-wine-spirits, first live run of the T3 retries): `Page retry 1/3`..`3/3` with 30/60/120 s back-off all timed out on page 1 on fresh drivers. The retry mechanism works but does not cure page-1 timeouts, which by the criterion in the T3 entry points at blocking or a page change, not a hung browser.
+   - Failures are interleaved with successes inside a batch (4 Nov: deli completed between failing categories), so it is not throttling that simply builds up over a batch.
+   - Page-1 timeouts existed before (1-5 per batch) and jumped on the evening of 22 Oct (personal-care, pet), then 5 of 6 manual runs on 25 Oct.
+   - Possible regression, correlation only: 28 Oct was the first scheduled batch running SKU capture (PR #34, one extra `execute_script` per tile) and grid-only tile selection (PR #35). Against it: 14 Oct had four `tab crashed` on the old code, and Chrome is unchanged (147.0.7727.101). An A/B run of one mid-sized category on `bbe58c7` (pre-SKU) and on `main` would settle it.
+   - The 8 Nov log predates the diagnostics (PR #39, merged 9 Nov), so there are no captures or `Page stats:` yet. Confirm the scheduled-run host has PR #39 before the next batch.
+   - **18 Nov review: page-1 timeouts explained, fix not yet run live.** 15 Nov: 0 of 19 categories stored a row, all page-1 timeouts. 18 Nov (still running when the logs were copied): 0 of 10. All 59 failure captures show a normal, loaded page (right title, no challenge markers, "1 to 36 of N Products") whose grid holds 36-45 products as v2 tiles: `product-tile_component_product-tile__*` divs with `data-v2-tile-style="true"` on the list, and no `wc-product-tile` element anywhere. The scraper only waited for `wc-product-tile`, so every page timed out. It is not blocking. The 28 Oct and 4 Nov page-1 timeouts, interleaved with successes, fit the site testing v2 tiles on some page loads first (there are no captures from those dates to confirm). The tab crashes and start-up `ReadTimeoutError`s are separate and still open. The scheduled-run host is also short of memory: `sys_mem_avail_mb` 250-600 and `swap_used_mb` 350-530 at category start on 18 Nov. Fix: see "V2 product tiles" under "Fixed".
 
 1. **Failed runs lose all data and still report success.** *Mostly fixed, see "Fixed" below. Remaining: rows are saved per page, but a failed category is not yet resumed (tickets T2-T6 in the roadmap below: crash-safe checkpoint, in-run retry, cross-run resume).* 46 runs through 1 Oct stored 0 rows after a crash, wasting ~99.5 h; 7-15 Oct added 11 more, including four `tab crashed` on 14 Oct (~11 h each).
 2. **Partial categories stored as if complete.** ~25 runs hit the scraper's own "scrape gap" warning. Examples: pantry 1 Oct 2,569/8,268; drinks 572/2,435. Nothing marks the rows as partial.
 3. ~~Unreliable expected total ("page data")~~ — fixed, see "Fixed" below.
-4. ~~beer-wine-spirits repeats content~~ — cause found and fixed (carousel tiles stored as category rows), see "Fixed". Confirm on the next real run.
+4. ~~beer-wine-spirits repeats content~~ — cause found and fixed (carousel tiles stored as category rows), see "Fixed". Still unconfirmed for beer-wine-spirits itself (failed on 28 Oct, 4 Nov and 8 Nov with 0 rows), but the fix is confirmed on other categories (see "Validated on real runs").
 5. ~~Badge text parsed as product name~~ — fixed, see "Fixed".
 6. **Marketplace (third-party) items.** ~291k incomplete lines are missing only `unit_price`; nearly all are Marketplace sellers (Hoka, Birkenstock, treadmills...) which have no unit price. They make home-lifestyle 88% incomplete and also dominate pet, baby and cleaning. Consider tagging or excluding them.
-7. **Per-page counts do not always reconcile.** 15 Jul dinner: pages summed to 158 scraped but the category reported 105. 19 pages where tiles != scraped. Related, from the live pagination tests: results are reshuffled between loads. Reloading page 1 repeats only ~85% of its products and consecutive pages share ~45%, so scraping page by page both duplicates and can miss products.
+7. **Per-page counts do not always reconcile.** 15 Jul dinner: pages summed to 158 scraped but the category reported 105. 19 pages where tiles != scraped. Related, from the live pagination tests: results are reshuffled between loads. Reloading page 1 repeats only ~85% of its products and consecutive pages share ~45%, so scraping page by page both duplicates and can miss products. *10 Nov review: probably much smaller than this suggests. Since the grid-only fix, every category that completed on 4 Nov reconciles exactly (bakery 603/603, deli 629/629, dinner 1020/1020, poultry-meat-seafood 474/474) with 0 duplicate SKUs, so much of the overlap was carousel tiles. Only seen on categories of 29 pages or fewer; recheck on a large one (T7).*
 8. **Runs that vanish.** Dairy 28 Jun, dairy 1 Jul and health-wellness 6 Aug have no summary or stored-rows line (process killed). The 12 Jun FULL run ended in read timeouts; 28 Jun FULL runs failed with `Category '' was not found`.
 9. **No retry or resume at run level.** A failed 5-6 h category restarts from scratch.
-10. **Chrome stability.** Frequent `tab crashed` in June/July (Chrome 147); mostly replaced by TimeoutExceptions since August.
+10. **Chrome stability.** Frequent `tab crashed` in June/July (Chrome 147); mostly replaced by TimeoutExceptions since August. Back since 28 Oct after 7-40 pages (see issue 0).
+11. **Nothing addresses the 10,000-result cap.** Six of 19 categories hit it, so they can never be shown complete, and they take most of the run time (5-6 h each). Scraping them by subcategory would give real totals and shorter runs (less exposure to crashes), and could fold in the Marketplace decision (issue 6). Roadmap T9.
+12. **The batch script burns through every category when the site is failing.** A page-1 failure takes about 80 s, so 28 Oct and 4 Nov started 19 drivers back to back in under four hours. No pause after consecutive failures and no second pass for categories that stored 0 rows. Roadmap T6a.
 
 ## Fixed
+
+- **V2 product tiles (issue 0, 18 Nov).** The selectors now match both tile markups and live in `Code/product_tiles.py`. Legacy is a `wc-product-tile` custom element inside a `product-tile_component_product-tile__*` div. V2 is that div holding the product directly. The legacy wrapper div is excluded with `:not(:has(wc-product-tile))`, so a switch back, or a page mixing both, is still read once per product. Every place that reads tiles uses these selectors: the tile wait, `_find_product_tiles`, the category-total tile count, `tiles_dom` in `Page stats:` and `tiles_total` in captures. Tile text falls back from `.text` to the legacy shadow root, then to `innerText`. Three `ProductParser` changes cover the v2 text layout:
+  - It joins `$` and the amount when they come on separate lines.
+  - It treats the whole-line button labels `Add` and `Lists` as the start of the actions.
+  - It drops a multi-buy's own unit price when it runs straight into the offer (`2 for $16$12.50 / 1KG` gives `2 for $16`).
+
+  Checked offline against all 59 captures (scripts removed, network blocked): 2,514 grid tiles, every one with a SKU and a name, 94% complete. The rest are out-of-stock tiles with no price and liquor with no unit price. Offline, `.text` came back empty, so this exercised the `innerText` fallback without styles. Live, `.text` will usually be used and line breaks may differ: the screenshots show the `Lists` label hidden, so `Similar` was added as an action label. Check the next batch's incomplete counts and look for the `Product grid not found` warning. The live page also opens a "What's new / A fresh look for your shop" modal over the grid. It doesn't block reading, and pagination clicks via JavaScript. `Tests/fixtures/dom/product_grid_current.html` holds 4 real v2 deli tiles (from a capture), and `Scripts/capture_dom_fixtures.py` now refreshes it. `Tests/test_dom_contract.py` covers legacy, v2 and mixed grids.
+
+- **Validated on real runs (10 Nov review of the 28 Oct and 4 Nov CSVs).**
+  - SKU capture: every stored row has a numeric SKU (28 Oct and 4 Nov, all categories).
+  - Bulleted `Promoted` fix: 0 such names on 4 Nov; 28 Oct had 8-47 per category, which also produced that day's only duplicate SKUs (the same product stored once under its real name and once as `• Promoted`).
+  - Grid-only tiles: no `Product grid not found` warning in either batch; 0 duplicate SKUs on 4 Nov and scraped equals found exactly for all four complete categories.
+  - T4 totals: capped categories log `skipping scrape-gap check` and carry `expected_total_capped: true` in the status file.
+  - T3 retries: mechanically confirmed on 8 Nov, but they did not recover the page-1 timeout (issue 0).
+  - Not yet validated: pagination recovery on a long category, the badge layouts listed under issue 5, beer-wine-spirits duplicates, the diagnostics.
 
 - **Failed runs lost all data and reported success (issue 1, step 1 of 4).** Root cause: the normaliser caught every exception and returned an empty result, and rows were only written after the whole category finished. Now each page's new rows are appended to the CSV as the page is read (`on_rows` sink, cross-page dedupe), `get_products` returns pages read so far plus an `error` instead of raising (a `TypeError` still propagates as a bug), and each category ends `complete`, `partial` or `failed`. The run summary has a `categories_partial=` field, "Successfully scraped" is only logged for a clean run, `main` exits 1 if anything was partial or failed, and `<csv>.status.json` records state, rows, pages and error per category. `Scripts/run_long_categories.sh` keeps going after a failed category and exits 1 at the end. A scrape gap of 50% or more also marks a category partial. Watch for `Category X PARTIAL/FAILED` and `Pagination aborted` in logs. Re-running a category on the same day still appends to the same CSV (duplicates until resume lands). Regression tests: `Tests/test_run_data_loss_regression.py`.
 
@@ -48,20 +76,26 @@ Findings from analysing the run logs in `Logs/odyssey/` (47 files, 15 May – 1 
 
 End state: every page is saved as it is scraped, and a run can read its own checkpoint to continue a half-scraped category. Each ticket should capture more data than the one before it.
 
-- **T1. Incremental save and honest status.** Done (see "Fixed", uncommitted).
+- **T0. Restore baseline yield (gate for T2 onward).** Find out why page 1 times out and why tabs crash after 7-40 pages (issue 0). Resume and checkpoints recover little while a category cannot get past page 1 or dies every ~20 pages. Steps: (1) get PR #39 onto the scheduled-run host and read the captures and `Page stats:` from the next batch; (2) A/B one mid-sized category (drinks, ~70 pages) on `bbe58c7` and on `main`; (3) if the stats show memory or `/dev/shm` growth, recycle the driver every 10-15 pages using the existing `?pageNumber=N` restart (about 90 s per restart, roughly 35 min on a 278-page category). Done when a capped category completes 278 pages again.
+- **T1. Incremental save and honest status.** Done (see "Fixed", PR #32).
 - **T2. Page commit protocol and checkpoint file.** Append rows, fsync, then atomically update a checkpoint (`running` state, heartbeat, last committed page, URL). Makes killed runs detectable and a half-written page recoverable (rows already in the CSV count as seen). Build the checkpoint on the `<csv>.status.json` schema (`schema_version` 1).
 - **T3. In-run retry and resume.** Done (see "Fixed"). On a page failure (tile wait timeout, `tab crashed`, `ERR_ADDRESS_UNREACHABLE`), restart the driver at `?pageNumber=N` with a bounded budget. Extends the existing pagination recovery.
 - **T4. Trustworthy expected total** (issue 3). Done, see "Fixed" above.
-- **T5. Cross-run resume.** Read today's checkpoint, preload seen rows from the CSV, continue at `last_committed_page + 1`. Same calendar day only (results reshuffle); add `--no-resume`.
-- **T6. Scheduler retry pass.** `run_long_categories.sh` and the systemd units re-run categories the checkpoints say are incomplete, with a bounded number of passes.
-- **T7. Reshuffle tolerance (spike).** Measure how badly page-by-page scraping misses or repeats products (issue 7) and look for a stable ordering.
+- **T5. Cross-run resume.** Read today's checkpoint, preload seen rows from the CSV, continue at `last_committed_page + 1`; add `--no-resume`. Changed 10 Nov: resume within a batch window (e.g. 48 h from the category's `started_at`) and dedupe by SKU, not "same calendar day only". A capped category takes 5-6 h and a full batch runs past midnight, so the calendar-day rule excluded the runs that most need resume, and exact reconciliation since the grid fix suggests reshuffling is a small risk (confirm with T7).
+- **T6a. Circuit breaker and zero-row retry pass (no checkpoint needed, do before T2).** In `run_long_categories.sh`: after two or three consecutive page-1 or start-up failures, pause 30-60 min before the next category; at the end, re-run categories whose status file says `failed` with 0 rows (nothing to duplicate), with a bounded number of passes. Would have given 10 of the 15 bad categories on 4 Nov a second chance.
+- **T6. Scheduler retry pass.** `run_long_categories.sh` and the systemd units re-run categories the checkpoints say are incomplete (partial as well as failed), with a bounded number of passes. Needs T5.
+- **T7. Reshuffle check (was a spike).** Once a large category completes, compare its SKU set with the previous week's and with `found` to measure misses and repeats (issue 7). Only look for a stable ordering if that shows a real gap.
+- **T9. Scrape capped categories by subcategory (issue 11).** Spike first: do subcategory totals stay under 10,000, do they sum to a believable figure, and is there a filter that separates Marketplace items (issue 6)?
 - **T8. Reporting from checkpoints.** Build the run summary and a `--status` command from checkpoints instead of grepping logs.
 - **Refactor (after T2): split `WoolworthsCategoryDataNormaliser`.** It mixes navigation, per-page parse/dedupe/save, outcome judgement, logging and result assembly. Extract (1) a pure `assess_category(total, scraped, error) -> (status, error)` function, (2) a `PageCommitter` class owning `seen_rows`, the sink and the parser call, which is where the T2 checkpoint update belongs, replacing the `remember`/`commit_page` closures, (3) leave a thin scraper, and rename it to match (e.g. `WoolworthsCategoryScraper`). Wait for T2 so the seams are settled; do it before T3-T5 pile more logic in. Leave `_get_products_data`, `ProductParser` and `WebDriver` alone and keep the per-page logging in the scraper. The behavioural tests (`Tests/test_run_data_loss_regression.py` and the normaliser tests) should pass unchanged through the refactor.
 
 ## Suggested order
 
-1. Incremental saving plus honest run summary (issues 1, 2, 8).
-2. Validate the pagination fix on a real batch; check drinks and beer-wine-spirits (4).
-3. ~~Total-count sanity checks (3)~~ — done, see T4.
-4. Name-parsing fix (5), then Marketplace handling (6).
-5. Optional: skip the duplicate tiles to halve per-page work.
+Revised 10 Nov. Done so far: T1, T3, T4, name parsing (5), SKU capture, grid-only tiles (4), diagnostics.
+
+1. T0: restore baseline yield (issue 0). Diagnostics on the host, read the next batch, A/B the pre-SKU commit.
+2. T6a: circuit breaker and zero-row retry pass (issue 12).
+3. T2 checkpoint, then the normaliser refactor, then T5 resume (batch window, SKU dedupe) and T6.
+4. T9: capped categories by subcategory, with the Marketplace decision (issues 6, 11).
+5. T7 reshuffle check and T8 reporting, once large categories complete again.
+6. Optional: skip the duplicate tiles to halve per-page work.

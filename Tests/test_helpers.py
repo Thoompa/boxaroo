@@ -25,6 +25,7 @@ from Code import diagnostics, failure_capture
 from Code.web_driver import (
     NEXT_BUTTON_LOCATORS,
     PRODUCT_GRID_TILE_SELECTOR,
+    PRODUCT_TILE_SELECTOR,
     WebDriver,
 )
 from Code.woolworths_category_data_normaliser import WoolworthsCategoryDataNormaliser
@@ -527,12 +528,12 @@ class DummySeleniumSession:
     def find_elements(self, by, value):
         if by == "css selector" and value == PRODUCT_GRID_TILE_SELECTOR:
             return [] if self._product_grid_missing else self.pages[self.page_index]
-        if by == "tag name" and value == "wc-product-tile":
+        if by == "css selector" and value == PRODUCT_TILE_SELECTOR:
             return self.pages[self.page_index] + self._carousel_tiles
         return []
 
     def find_element(self, by, value):
-        if by == "tag name" and value == "wc-product-tile":
+        if by == "css selector" and value == PRODUCT_TILE_SELECTOR:
             # Return first product tile for the current page
             tiles = (
                 self.pages[self.page_index] if self.page_index < len(self.pages) else []

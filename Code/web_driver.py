@@ -15,6 +15,7 @@ import time
 import random
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from Code import diagnostics, failure_capture
+from Code.product_tiles import PRODUCT_GRID_TILE_SELECTOR, PRODUCT_TILE_SELECTOR
 from Code.contracts import (
     IncompleteProductItem,
     ILogger,
@@ -35,12 +36,6 @@ NEXT_BUTTON_LOCATORS = (
     (By.CSS_SELECTOR, ".paging-next"),
 )
 
-
-# The product grid. The page also has "Most Popular" carousels of unrelated tiles
-# (class horizontal-mode_component_*) that are not part of the category's results.
-PRODUCT_GRID_TILE_SELECTOR = (
-    '[class*="grid-mode_component_grid-collection-container"] wc-product-tile'
-)
 
 PAGINATION_ADVANCED = "advanced"
 PAGINATION_END = "end"
@@ -443,25 +438,25 @@ class WebDriver(IWebDriver):
             if (rangeMatch && rangeMatch[0]) {
                 return rangeMatch[0].trim();
             }
-            var tiles = document.querySelectorAll(
-                '[class*="grid-mode_component_grid-collection-container"] wc-product-tile'
-            );
+            var tiles = document.querySelectorAll(arguments[0]);
             if (!tiles.length) {
-                tiles = document.querySelectorAll('wc-product-tile');
+                tiles = document.querySelectorAll(arguments[1]);
             }
             if (tiles) {
-                return 'wc-product-tile:' + tiles.length;
+                return 'product-tiles:' + tiles.length;
             }
             return '';
         } catch (e) {
             return '';
         }
         """
-        raw_text = self.execute_script(script)
+        raw_text = self.execute_script(
+            script, PRODUCT_GRID_TILE_SELECTOR, PRODUCT_TILE_SELECTOR
+        )
         if not raw_text or not raw_text.strip():
             return None
 
-        if raw_text.startswith("wc-product-tile:"):
+        if raw_text.startswith("product-tiles:"):
             try:
                 return int(raw_text.split(":", 1)[1])
             except ValueError:
@@ -647,14 +642,18 @@ class WebDriver(IWebDriver):
         if isinstance(text, str) and text.strip():
             return text.strip()
 
-        # If direct text is empty, fallback to shadow root extraction.
+        # If direct text is empty, read it in the page: from the shadow root of a
+        # legacy wc-product-tile, otherwise the rendered text of a v2 tile.
         shadow_script = """
         var element = arguments[0];
-        if (element && element.shadowRoot) {
+        if (!element) {
+            return "";
+        }
+        if (element.shadowRoot) {
             var section = element.shadowRoot.querySelector("section > div");
             return section ? section.textContent.trim() : "";
         }
-        return "";
+        return (element.innerText || "").trim();
         """
         try:
             text = self.driver.execute_script(shadow_script, element)
@@ -688,7 +687,7 @@ class WebDriver(IWebDriver):
         self.logger.warning(
             "Product grid not found; collecting every product tile on the page"
         )
-        return self.driver.find_elements(By.TAG_NAME, "wc-product-tile")
+        return self.driver.find_elements(By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR)
 
     def _extract_urls_from_product_element(self, element: Any) -> list[str]:
         """Return the link and image URLs in a tile, or [] when there are none."""
@@ -891,9 +890,9 @@ class WebDriver(IWebDriver):
         # Add delay before waiting for products
         time.sleep(random.uniform(1, 2))
 
-        # Wait for the products to load
+        # Wait for the products to load (either tile markup, see product_tiles)
         WebDriverWait(self.driver, 15).until(
-            EC.presence_of_element_located((By.TAG_NAME, "wc-product-tile"))
+            EC.presence_of_element_located((By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR))
         )
 
         # Simulate scrolling to load more content

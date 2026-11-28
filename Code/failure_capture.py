@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from Code.diagnostics import first_line, is_unresponsive
+from Code.product_tiles import PRODUCT_TILE_SELECTOR
 
 FAILURE_CAPTURE_ROOT = Path("Logs") / "failure-captures"
 MAX_CAPTURES_PER_CATEGORY = 6
@@ -47,11 +48,11 @@ var text = (document.body && document.body.innerText) || '';
 return {
     title: document.title,
     ready_state: document.readyState,
-    tiles_total: document.querySelectorAll('wc-product-tile').length,
+    tiles_total: document.querySelectorAll(TILE_SELECTOR).length,
     tiles_in_grid: document.querySelectorAll(arguments[0]).length,
     body_text: text.slice(0, 200000)
 };
-"""
+""".replace("TILE_SELECTOR", json.dumps(PRODUCT_TILE_SELECTOR))
 
 RESOURCE_TIMING_SCRIPT = """
 return performance.getEntriesByType('resource').map(function (e) {

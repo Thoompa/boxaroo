@@ -5,6 +5,14 @@ from Code.contracts import ILogger, IProductParser, ProductParseResult
 
 UNIT_PRICE_PATTERN = re.compile(r"\$\d+(?:\.\d+)?\s*/\s*\w+")
 ACTION_MARKERS = ("add to cart", "view similar", "save to list", "click to save")
+# Button labels on v2 tiles, matched as whole lines so a name such as
+# "Additive Free Ham" is not mistaken for one. "Lists" is hidden on the live
+# page, so "Similar" (out of stock) can be the only label after the name.
+ACTION_LABELS = ("add", "lists", "similar")
+# V2 tiles show the price's "$" and amount as separate lines ("$\n20.00").
+SPLIT_PRICE_AMOUNT = re.compile(r"^\d+(?:\.\d{2})?$")
+# A multi-buy offer's own unit price can run into it ("2 for $16$12.50 / 1KG").
+TRAILING_UNIT_PRICE = re.compile(r"(?<=\d)\$\d+(?:\.\d+)?\s*/\s*\w+$")
 BADGE_PATTERN = re.compile(
     r"^/|\^+$|^(extra \d+%|sold by|lowest price|est\. restock|in-store only"
     r"|designs may vary|supply update|everyday low price|price per|\[unknown\])",
@@ -37,7 +45,9 @@ class ProductParser(IProductParser):
 
     def parse(self, text: Optional[object]) -> ProductParseResult:
         text = self._normalize_text(text)
-        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        lines = self._join_split_prices(
+            [line.strip() for line in text.split("\n") if line.strip()]
+        )
 
         price = self._extract_price(lines)
         unit_price = self._extract_unit_price(lines)
@@ -72,6 +82,20 @@ class ProductParser(IProductParser):
         except Exception:
             return ""
 
+    def _join_split_prices(self, lines: list[str]) -> list[str]:
+        joined: list[str] = []
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            next_line = lines[index + 1] if index + 1 < len(lines) else ""
+            if line == "$" and SPLIT_PRICE_AMOUNT.match(next_line):
+                joined.append(f"${next_line}")
+                index += 2
+                continue
+            joined.append(line)
+            index += 1
+        return joined
+
     def _extract_price(self, lines: List[str]) -> str:
         for line in lines:
             if self._is_price_line(line):
@@ -99,7 +123,7 @@ class ProductParser(IProductParser):
                 or re.match(r"^was\s*\$\d", text)
                 or re.match(r"^save\s*\$\d", text)
             ):
-                return line
+                return TRAILING_UNIT_PRICE.sub("", line) or line
         return ""
 
     def _extract_product_name(self, lines: List[str]) -> str:
@@ -119,7 +143,8 @@ class ProductParser(IProductParser):
 
     def _lines_before_actions(self, lines: List[str]) -> List[str]:
         for index, line in enumerate(lines):
-            if line.lower().startswith(ACTION_MARKERS):
+            lower = line.lower()
+            if lower.startswith(ACTION_MARKERS) or lower in ACTION_LABELS:
                 return lines[:index]
         return lines
 

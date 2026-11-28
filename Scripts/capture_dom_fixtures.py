@@ -1,7 +1,8 @@
 """Refresh the real-markup fixtures used by Tests/test_dom_contract.py.
 
-Loads the live Woolworths site and saves the browse menu and a category page's
-product count as small HTML fragments in Tests/fixtures/dom/. Run it when the
+Loads the live Woolworths site and saves the browse menu, a category page's
+product count and the first few tiles of its product grid as small HTML
+fragments in Tests/fixtures/dom/. Run it when the
 site's markup changes, then look at the diff: that diff is the markup change.
 
     python Scripts/capture_dom_fixtures.py [--headed]
@@ -17,6 +18,10 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from Code.logger import ILogger  # noqa: E402
+from Code.product_tiles import (  # noqa: E402
+    PRODUCT_GRID_SELECTOR,
+    PRODUCT_TILE_SELECTOR,
+)
 from Code.web_driver import WebDriver  # noqa: E402
 
 FIXTURE_DIR = PROJECT_ROOT / "Tests" / "fixtures" / "dom"
@@ -32,6 +37,22 @@ return menu ? menu.outerHTML : '';
 CAPTURE_TOTAL_SCRIPT = """
 var el = document.querySelector('[class*="pagination-info_component_pagination-info"]');
 return el ? el.outerHTML : '';
+"""
+
+GRID_TILES_KEPT = 4
+
+# A copy of the product grid cut down to its first few tiles, without scripts,
+# styles, icons or ad slots, to keep the fixture small.
+CAPTURE_GRID_SCRIPT = """
+var grid = document.querySelector(arguments[0]);
+if (!grid) { return ''; }
+var copy = grid.cloneNode(true);
+copy.querySelectorAll('script, style, svg, noscript, [class*="mbox"]').forEach(
+    function (node) { node.remove(); }
+);
+var tiles = copy.querySelectorAll(arguments[1]);
+for (var i = arguments[2]; i < tiles.length; i++) { tiles[i].remove(); }
+return copy.outerHTML;
 """
 
 
@@ -83,6 +104,16 @@ def main() -> None:
             "category_total_current.html",
             category_url,
             driver.execute_script(CAPTURE_TOTAL_SCRIPT),
+        )
+        write_fixture(
+            "product_grid_current.html",
+            category_url,
+            driver.execute_script(
+                CAPTURE_GRID_SCRIPT,
+                PRODUCT_GRID_SELECTOR,
+                PRODUCT_TILE_SELECTOR,
+                GRID_TILES_KEPT,
+            ),
         )
     finally:
         driver.quit()
