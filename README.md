@@ -97,7 +97,9 @@ python __main__.py --list_size SHORT --refresh_category_lists
 
 ## Output
 
-- Data files are saved into `Data/<YYYY-MM-DD>/woolworths-<YYYY-MM-DD>-<size>.csv`
+- Data files are saved into `Data/<YYYY-MM-DD>/woolworths-<YYYY-MM-DD>-<category>.csv` when run with `--category`, otherwise `...-<size>.csv`. Re-running on the same day appends to the same file
+- Each CSV has a `<csv name>.status.json` beside it recording, per category, whether it finished `complete`, `partial` or `failed`, with rows written, pages read, the expected total and any error
+- On a browser failure, a screenshot, the page HTML and diagnostics are saved to `Logs/failure-captures/<YYYY-MM-DD>/`
 - CSV columns: `Product Name, Price, Unit Price, Promotion, SKU`. SKU is the Woolworths stockcode, a stable product id. CSVs from before it was added have no SKU column
 - Logs are saved into `Logs/Log-<YYYY-MM-DD>.txt`
 
@@ -108,7 +110,7 @@ python __main__.py --list_size SHORT --refresh_category_lists
 - `--refresh_category_lists` fetches the current category structure from the website and rebuilds the cache, including per-category and per-list product totals.
 - `get_category_total_items` reads displayed product count from the website then falls back to tile count.
 - `get_products` now tracks per-page `tiles/scraped/incomplete` statistics.
-- `get_products` callback contract is plain-data only: callback input is `list[str]` of product text payloads, never Selenium `WebElement` objects.
+- `get_products` callback contract is plain-data only: callback input is a list of tile payloads (`{"text": ..., "urls": [...]}`), never Selenium `WebElement` objects.
 - `get_category_data` logs category totals and incomplete item details.
 - Partial product rows are retained with missing fields recorded.
 
@@ -144,6 +146,8 @@ python -m pip install -r requirements.txt
 ### Test Files
 - `Tests/test_woolworths.py` - Woolworths scraper unit tests
 - `Tests/test_web_driver.py` - Web driver tests
+- `Tests/test_dom_contract.py` - runs the scraper's selectors in headless Chrome against saved Woolworths markup in `Tests/fixtures/dom/` (skipped if Chrome is unavailable). When the site changes, refresh the fixtures with `python Scripts/capture_dom_fixtures.py` and review the diff
+- Live-site tests are marked `live` and skipped by default; run them with `python -m pytest -m live`
 
 ### Verbose Output
 ```bash
@@ -192,7 +196,7 @@ This repository uses [pre-commit](https://pre-commit.com/) to enforce code quali
 
 Agents and automated tools should consult the following files for comprehensive project guidance, test plans, and development automation:
 
-- **scripts/dev_setup.sh** — Automated environment setup script
+- **Scripts/dev_setup.sh** — Automated environment setup script
 
 These files provide:
 - Environment and dependency setup instructions

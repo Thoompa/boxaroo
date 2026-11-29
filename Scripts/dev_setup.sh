@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Quick development setup script for Boxaroo
-# Usage: ./scripts/dev_setup.sh
+# Usage: ./Scripts/dev_setup.sh
 
 set -euo pipefail
 

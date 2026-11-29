@@ -4,11 +4,11 @@ Selenium-based scraper that collects Woolworths (Australia) product and price da
 
 ## Layout
 
-- `Code/` — scraper. `cli.py`/`main.py` entry, `scrape_coordinator.py` orchestrates runs, `web_driver.py` (Selenium + pagination), `woolworths*.py` (category source, normaliser, adapter), `product_parser.py`, `file_handler.py`, `logger.py`.
-- `Tests/` — pytest suite; shared test doubles live in `Tests/test_helpers.py`.
+- `Code/` — scraper. `cli.py`/`main.py` entry, `scrape_coordinator.py` orchestrates runs, `web_driver.py` (Selenium, pagination, dialog closing), `product_tiles.py` (tile selectors for both Woolworths tile layouts), `woolworths*.py` (category source, normaliser, adapter), `product_parser.py`, `file_handler.py`, `logger.py`, `diagnostics.py`/`failure_capture.py` (`Page stats:` lines and failure captures in `Logs/failure-captures/`).
+- `Tests/` — pytest suite; shared test doubles live in `Tests/test_helpers.py`. `test_dom_contract.py` runs the scraper's selectors in headless Chrome against saved Woolworths markup in `Tests/fixtures/dom/` (skipped if Chrome is unavailable); refresh those fixtures with `Scripts/capture_dom_fixtures.py` when the site's markup changes.
 - `Scripts/run_long_categories.sh` — runs each category as its own headless process (how scheduled runs work); `Deploy/` has example systemd units.
 - `Config/performance.example.json` — per-device ETA tuning (`Config/performance.json` is git-ignored).
-- `Data/` (CSV output, category list cache) and `Logs/` are git-ignored. `Logs/odyssey/` holds logs from the scheduled-run host.
+- `Data/` (CSV output, category list cache) and `Logs/` are git-ignored. `Logs/odyssey/` and `Data/odyssey/` hold logs and data copied from the scheduled-run host (Odyssey).
 
 ## Commands
 
@@ -21,7 +21,7 @@ Selenium-based scraper that collects Woolworths (Australia) product and price da
 
 ## Conventions
 
-- All imports at the top of the file, never inline (`copilot-instructions.md`).
+- All imports at the top of the file, never inline.
 - Tests use GIVEN/WHEN/THEN comments (WHEN in passive voice), `Dummy*` test doubles, and reuse `Tests/test_helpers.py` (`.github/instructions/python-tests.instructions.md`).
 - `Code/web_driver.py` uses CRLF line endings; preserve them when editing.
 - Formatting/linting via pre-commit (Black, Ruff).
