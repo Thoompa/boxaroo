@@ -3,6 +3,8 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 from Code.web_driver import WebDriver
 import Code.web_driver as web_driver_module
 from Tests.test_helpers import (
+    DummyCloseButton,
+    DummyDialog,
     DummyWebDriverHarness,
     DummyWait,
     DummySeleniumSession,
@@ -1518,3 +1520,335 @@ def test_get_page_raises_after_the_start_up_budget_is_spent(monkeypatch):
     # WHEN/THEN: the failure surfaces so the category is reported as failed
     with pytest.raises(RuntimeError):
         WebDriver.get_page(driver, RETRY_PAGE_URLS[0])
+
+
+# ============================================================
+# Pagination – URL fallback and stop reasons (28-29 Nov fruit-veg on Odyssey)
+# ============================================================
+
+
+def _end_with_reason(driver, reason):
+    """Every advance finds no next button, recording why as _advance_outcome does."""
+
+    def outcome(*args, **kwargs):
+        driver._pagination_stop_reason = reason
+        return "end"
+
+    driver._advance_outcome = outcome
+
+
+def _record_reloads(driver):
+    reloads = []
+    driver.reload_page = lambda: reloads.append(1)
+    return reloads
+
+
+def _record_captures(driver):
+    captures = []
+    driver._capture_failure = lambda exc, attempt, page_number=None, url=None: (
+        captures.append((type(exc).__name__, page_number, url))
+    )
+    return captures
+
+
+def _page_bar(driver, page_count):
+    """The pagination bar shows "Page X of page_count" for the current page."""
+    driver._read_page_position = lambda: (driver.driver.page_index + 1, page_count)
+
+
+def test_missing_next_button_before_the_last_page_goes_to_the_next_page_by_url(
+    monkeypatch,
+):
+    # GIVEN: a 3-page category whose next button never shows
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        pages=[["A", "B"], ["C", "D"], ["E", "F"]], page_urls=RECOVERY_PAGE_URLS
+    )
+    _page_bar(driver, 3)
+    _end_with_reason(driver, "no next link in the page")
+    reloads = _record_reloads(driver)
+
+    # WHEN: the products are retrieved
+    result = WebDriver.get_products(driver, _collect)
+
+    # THEN: pages 2 and 3 are reached by URL, and the bar's "Page 3 of 3" ends
+    # pagination without a reload
+    assert result["products"] == ["A", "B", "C", "D", "E", "F"]
+    assert driver.driver.called == [
+        ("get", RECOVERY_PAGE_URLS[1]),
+        ("get", RECOVERY_PAGE_URLS[2]),
+    ]
+    assert reloads == []
+    assert (
+        "INFO",
+        (
+            "Next button not usable on page 1 (no next link in the page); "
+            "going to page 2 of 3 by URL"
+        ),
+    ) in driver.logger.records
+    assert (
+        "INFO",
+        "Pagination end on page 3 of 3: no next link in the page",
+    ) in driver.logger.records
+
+
+def test_last_page_shown_by_the_page_bar_ends_without_a_reload(monkeypatch):
+    # GIVEN: a single-page category whose bar shows "Page 1 of 1"
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(pages=[["A", "B"]], page_urls=["page-1"])
+    _page_bar(driver, 1)
+    _end_with_reason(driver, "no next link in the page")
+    reloads = _record_reloads(driver)
+
+    # WHEN: the products are retrieved
+    result = WebDriver.get_products(driver, _collect)
+
+    # THEN: pagination ends at once, with no reload and no page guessed by URL
+    assert result["products"] == ["A", "B"]
+    assert reloads == []
+    assert driver.driver.called == []
+
+
+def test_missing_next_button_with_unreadable_page_bar_is_confirmed_by_reload(
+    monkeypatch,
+):
+    # GIVEN: a page whose pagination bar can't be read, and no next button
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        pages=[["A", "B"], ["C", "D"]], page_urls=RECOVERY_PAGE_URLS[:2]
+    )
+    driver._read_page_position = lambda: None
+    _end_with_reason(driver, "no next link in the page")
+    reloads = _record_reloads(driver)
+
+    # WHEN: the products are retrieved
+    result = WebDriver.get_products(driver, _collect)
+
+    # THEN: no page is guessed by URL; the end is confirmed by a reload and logged
+    assert result["products"] == ["A", "B"]
+    assert driver.driver.called == []
+    assert len(reloads) == 1
+    assert (
+        "INFO",
+        "Pagination end on page 1 (page count unknown): no next link in the page",
+    ) in driver.logger.records
+
+
+def test_failed_url_advance_is_retried_on_a_fresh_driver(monkeypatch):
+    # GIVEN: a 2-page category with no next button, where loading page 2 fails
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        pages=[["A", "B"], ["C", "D"]], page_urls=RECOVERY_PAGE_URLS[:2]
+    )
+    factory = DummyDriverFactory(
+        pages=[["A", "B"], ["C", "D"]], page_urls=RECOVERY_PAGE_URLS[:2]
+    )
+    driver._create_fresh_driver = factory
+    _page_bar(driver, 2)
+    _end_with_reason(driver, "no next link in the page")
+    _record_reloads(driver)
+    captures = _record_captures(driver)
+
+    def failing_get(url):
+        raise WebDriverException("tab crashed")
+
+    driver.driver.get = failing_get
+
+    # WHEN: the products are retrieved
+    result = WebDriver.get_products(driver, _collect)
+
+    # THEN: the failure is captured and page 2 is read on a fresh driver
+    assert result["products"] == ["A", "B", "C", "D"]
+    assert captures == [("WebDriverException", 2, RECOVERY_PAGE_URLS[1])]
+    assert factory.created_drivers[0].called == [("get", RECOVERY_PAGE_URLS[1])]
+    assert any(
+        level == "WARNING" and "Going to page 2 by URL failed" in message
+        for level, message in driver.logger.records
+    )
+
+
+@pytest.mark.parametrize(
+    ("indicator_text", "expected"),
+    [
+        ("Page 3 of 14", (3, 14)),
+        ("Page\n  1\n of \n278", (1, 278)),
+        ("", None),
+        (None, None),
+        ("Showing results", None),
+    ],
+    ids=["plain", "spread-over-lines", "empty", "no-bar", "unrecognised"],
+)
+def test_page_position_is_read_from_the_page_bar_text(indicator_text, expected):
+    # GIVEN: a pagination bar indicator with this text
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(script_result=indicator_text)
+
+    # WHEN: the page position is read
+    position = WebDriver._read_page_position(driver)
+
+    # THEN: the current page and page count are parsed, or None if absent
+    assert position == expected
+
+
+def test_a_failed_page_bar_read_is_treated_as_unreadable():
+    # GIVEN: a browser that fails the script reading the bar
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        script_side_effect=WebDriverException("tab crashed")
+    )
+
+    # WHEN: the page position is read
+    position = WebDriver._read_page_position(driver)
+
+    # THEN: it is unknown, so pagination falls back to the reload check
+    assert position is None
+
+
+def test_pagination_stop_reason_names_a_next_link_that_is_hidden(monkeypatch):
+    # GIVEN: a next link that is in the page but not displayed
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(next_button_displayed=False)
+
+    # WHEN: an advance is attempted
+    outcome = WebDriver._advance_outcome(driver)
+
+    # THEN: pagination stops, and the reason says the link exists but is hidden
+    assert outcome == "end"
+    assert "next link in the page but not displayed (a[rel='next']" in (
+        driver._pagination_stop_reason
+    )
+
+
+def test_pagination_stop_reason_says_when_there_is_no_next_link(monkeypatch):
+    # GIVEN: a page with no next link at all
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(next_button_missing=True)
+
+    # WHEN: an advance is attempted
+    outcome = WebDriver._advance_outcome(driver)
+
+    # THEN: pagination stops, and the reason says there is no next link
+    assert outcome == "end"
+    assert driver._pagination_stop_reason.endswith("no next link in the page")
+
+
+# ============================================================
+# Modal dialogs – the "What's new" promo locks scrolling (29 Nov captures)
+# ============================================================
+
+
+def test_an_open_dialog_is_closed_with_a_click(monkeypatch):
+    # GIVEN: a page with an open modal dialog
+    _patch_fast_driver(monkeypatch)
+    button = DummyCloseButton()
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
+
+    # WHEN: dialogs are dismissed
+    WebDriver._dismiss_dialogs(driver)
+
+    # THEN: its close button is clicked and the closing is logged
+    assert button.events == ["close"]
+    assert ("INFO", "Closed a dialog covering page 1") in driver.logger.records
+
+
+def test_a_dialog_whose_button_cannot_be_clicked_is_closed_by_script(monkeypatch):
+    # GIVEN: an open dialog whose close button rejects a normal click
+    _patch_fast_driver(monkeypatch)
+    button = DummyCloseButton(click_error=WebDriverException("click intercepted"))
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
+    scripts = []
+    driver.driver.execute_script = lambda script, *args: scripts.append((script, args))
+
+    # WHEN: dialogs are dismissed
+    WebDriver._dismiss_dialogs(driver)
+
+    # THEN: the button is clicked by script instead
+    assert scripts == [("arguments[0].click();", (button,))]
+    assert ("INFO", "Closed a dialog covering page 1") in driver.logger.records
+
+
+@pytest.mark.parametrize(
+    "dialogs",
+    [
+        [],
+        [DummyDialog(DummyCloseButton(), displayed=False)],
+        [DummyDialog(close_button=None)],
+    ],
+    ids=["no-dialog", "hidden-dialog", "dialog-without-close-button"],
+)
+def test_nothing_is_clicked_unless_an_open_dialog_has_a_close_button(
+    monkeypatch, dialogs
+):
+    # GIVEN: no dialog, a hidden one, or one with no close button
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=dialogs)
+
+    # WHEN: dialogs are dismissed
+    WebDriver._dismiss_dialogs(driver)
+
+    # THEN: nothing is closed
+    assert not any("Closed a dialog" in message for _, message in driver.logger.records)
+    for dialog in dialogs:
+        if dialog.close_button:
+            assert dialog.close_button.events == []
+
+
+def test_a_failed_dialog_check_is_left_to_the_retry_handling(monkeypatch):
+    # GIVEN: a crashed tab, so looking for a dialog raises
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession()
+
+    def crashed(by, value):
+        raise WebDriverException("tab crashed")
+
+    driver.driver.find_elements = crashed
+
+    # WHEN/THEN: the error is not swallowed
+    with pytest.raises(WebDriverException):
+        WebDriver._dismiss_dialogs(driver)
+
+
+def test_a_page_read_closes_the_dialog_before_scrolling(monkeypatch):
+    # GIVEN: a page whose tiles have loaded under an open dialog
+    _patch_fast_driver(monkeypatch)
+    events = []
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        pages=[["A", "B"]], dialogs=[DummyDialog(DummyCloseButton(events))]
+    )
+    driver.driver.execute_script = lambda script, *args: (
+        events.append("scroll") if "scrollTo" in script else None
+    )
+
+    # WHEN: the page is read
+    WebDriver._read_page(driver, 1)
+
+    # THEN: the dialog is closed first, so the page can scroll
+    assert events[0] == "close"
+    assert "scroll" in events[1:]
+
+
+def test_an_advance_closes_a_dialog_that_opened_after_the_page_was_read(
+    monkeypatch,
+):
+    # GIVEN: a dialog over the page when the next button is looked for
+    _patch_fast_driver(monkeypatch)
+    button = DummyCloseButton()
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
+
+    # WHEN: an advance is attempted
+    WebDriver._advance_outcome(driver)
+
+    # THEN: the dialog is closed before the button is looked for
+    assert button.events == ["close"]

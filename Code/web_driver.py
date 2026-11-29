@@ -36,6 +36,27 @@ NEXT_BUTTON_LOCATORS = (
     (By.CSS_SELECTOR, ".paging-next"),
 )
 
+# A modal dialog covering the page, such as the "What's new" promo shown from
+# Nov 2026, and its close button. While it is open the page sets
+# `body { overflow: hidden }`, which stops scrolling and makes Selenium treat
+# everything below the fold, the next button included, as not displayed. The
+# side cart is also a role="dialog" but has aria-modal="false", so it is left
+# alone.
+MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"]'
+DIALOG_CLOSE_BUTTON_SELECTOR = 'button[aria-label="Close"]'
+
+# The "Page X of Y" indicator in the pagination bar. Only the indicator is read:
+# the page-number links follow it, so the whole bar's text runs together
+# ("Page 1 of 2781234...").
+PAGINATION_INDICATOR_SELECTOR = 'nav[aria-label="Pagination"] [role="region"]'
+PAGE_POSITION_PATTERN = re.compile(r"page\s*(\d+)\s*of\s*(\d+)", re.IGNORECASE)
+# Reads the indicator's text by script, which works even while Selenium
+# considers the bar not displayed.
+PAGE_POSITION_SCRIPT = """
+var indicator = document.querySelector(arguments[0]);
+return indicator ? indicator.textContent : '';
+"""
+
 
 PAGINATION_ADVANCED = "advanced"
 PAGINATION_END = "end"
@@ -76,6 +97,7 @@ class WebDriver(IWebDriver):
     _pages_this_driver = 0
     _last_read_seconds: float | None = None
     _failure_capturer: failure_capture.FailureCapturer | None = None
+    _pagination_stop_reason = ""
 
     @staticmethod
     def _resolve_executable(candidate: str | None) -> str | None:
@@ -483,27 +505,30 @@ class WebDriver(IWebDriver):
 
     def _advance_outcome(self, next_button_timeout: int = 2) -> str:
         """Try to move to the next page and report why we did or did not."""
+        self._pagination_stop_reason = ""
         try:
+            # The dialog may have opened after the page was read
+            self._dismiss_dialogs()
+
             # Wait briefly for next button; if not found, we may be at the end.
             try:
                 next_button = self._find_next_button(timeout=next_button_timeout)
             except Exception as wait_exc:
-                self.logger.debug(
-                    f"Pagination stop: next button not found after wait ({type(wait_exc).__name__})"
+                return self._stop_pagination(
+                    f"next button not found after {next_button_timeout}s wait "
+                    f"({type(wait_exc).__name__}); {self._describe_hidden_next_links()}"
                 )
-                return PAGINATION_END
 
             if not next_button:
-                self.logger.debug(
-                    "Pagination stop: next button lookup returned no result"
+                return self._stop_pagination(
+                    "next button lookup returned no result; "
+                    + self._describe_hidden_next_links()
                 )
-                return PAGINATION_END
 
             if not next_button.is_displayed() or not next_button.is_enabled():
-                self.logger.debug(
-                    "Pagination stop: next button is not visible or not enabled"
+                return self._stop_pagination(
+                    "next button is not visible or not enabled"
                 )
-                return PAGINATION_END
 
             current_url = self.driver.current_url
             next_href = (next_button.get_attribute("href") or "").strip()
@@ -530,13 +555,131 @@ class WebDriver(IWebDriver):
             self.logger.debug(
                 f"Pagination via click: advanced={advanced} new_url={self.driver.current_url}"
             )
-            return PAGINATION_ADVANCED if advanced else PAGINATION_END
+            if not advanced:
+                return self._stop_pagination(
+                    f"clicked next but the URL stayed {current_url}"
+                )
+            return PAGINATION_ADVANCED
         except Exception as exc:
             self._capture_failure(exc, 0)
             self.logger.warning(
                 f"Pagination error: unexpected error during advancement ({type(exc).__name__}: {exc})"
             )
             return PAGINATION_ERROR
+
+    def _dismiss_dialogs(self) -> None:
+        """Close any modal dialog covering the page, as a user would.
+
+        Looks for the dialog first and only then for its close button. An error
+        while looking (e.g. a crashed tab) is left to the caller's retry
+        handling; closing an open dialog is best effort and never raises.
+        """
+        dialogs = self.driver.find_elements(By.CSS_SELECTOR, MODAL_DIALOG_SELECTOR)
+        for dialog in dialogs:
+            try:
+                if not dialog.is_displayed():
+                    continue
+                buttons = dialog.find_elements(
+                    By.CSS_SELECTOR, DIALOG_CLOSE_BUTTON_SELECTOR
+                )
+                if not buttons:
+                    self.logger.debug(
+                        "A dialog covers the page but has no close button"
+                    )
+                    continue
+                try:
+                    buttons[0].click()
+                except Exception:
+                    # Covered or animating: a script click still closes it
+                    self.driver.execute_script("arguments[0].click();", buttons[0])
+                time.sleep(random.uniform(0.5, 1.5))
+                self.logger.log(f"Closed a dialog covering page {self._current_page}")
+            except Exception as exc:
+                self.logger.debug(
+                    "Could not close a dialog: "
+                    f"{type(exc).__name__}: {diagnostics.first_line(str(exc))}"
+                )
+
+    def _stop_pagination(self, reason: str) -> str:
+        """Record why pagination stopped, for the end-of-category report."""
+        self._pagination_stop_reason = reason
+        self.logger.debug(f"Pagination stop: {reason}")
+        return PAGINATION_END
+
+    def _describe_hidden_next_links(self) -> str:
+        """Say which next-link locators match an element that is not displayed.
+
+        Called once no displayed next button was found, so a match here exists
+        in the page but is hidden (or appeared after the wait).
+        """
+        matched = []
+        for by, selector in NEXT_BUTTON_LOCATORS:
+            try:
+                if self.driver.find_elements(by, selector):
+                    matched.append(selector)
+            except Exception:
+                continue
+        if not matched:
+            return "no next link in the page"
+        return f"next link in the page but not displayed ({', '.join(matched)})"
+
+    def _report_pagination_end(
+        self, page_number: int, page_count: int | None = None
+    ) -> None:
+        """Log why pagination ended once the end is confirmed."""
+        reason = self._pagination_stop_reason or "reason not recorded"
+        where = (
+            f"page {page_number} of {page_count}"
+            if page_count is not None
+            else f"page {page_number} (page count unknown)"
+        )
+        self.logger.log(f"Pagination end on {where}: {reason}")
+
+    def _read_page_position(self) -> tuple[int, int] | None:
+        """Return (current page, page count) from the pagination bar.
+
+        None when the bar can't be read, so callers fall back to confirming
+        the end with a reload.
+        """
+        try:
+            text = self.driver.execute_script(
+                PAGE_POSITION_SCRIPT, PAGINATION_INDICATOR_SELECTOR
+            )
+        except Exception as exc:
+            self.logger.debug(
+                "Could not read the pagination bar: "
+                f"{type(exc).__name__}: {diagnostics.first_line(str(exc))}"
+            )
+            return None
+        match = PAGE_POSITION_PATTERN.search(text if isinstance(text, str) else "")
+        if not match:
+            return None
+        return int(match.group(1)), int(match.group(2))
+
+    def _advance_by_url(self, base_url: str, page_number: int, page_count: int) -> str:
+        """Go to the next page by its URL when the next button can't be used.
+
+        This is the same request following the button's link makes (its href is
+        the ?pageNumber= URL); it only skips waiting for the button.
+        """
+        next_page = page_number + 1
+        next_page_url = self._build_page_url(base_url, next_page)
+        reason = self._pagination_stop_reason or "reason not recorded"
+        self.logger.log(
+            f"Next button not usable on page {page_number} ({reason}); "
+            f"going to page {next_page} of {page_count} by URL"
+        )
+        try:
+            time.sleep(random.uniform(1, 2))
+            self.driver.get(next_page_url)
+            time.sleep(random.uniform(3, 6))
+        except Exception as exc:
+            self._capture_failure(exc, 0, next_page, next_page_url)
+            self.logger.warning(
+                f"Going to page {next_page} by URL failed: {type(exc).__name__}: {exc}"
+            )
+            return PAGINATION_ERROR
+        return PAGINATION_ADVANCED
 
     @staticmethod
     def _build_page_url(base_url: str, page_number: int) -> str:
@@ -549,11 +692,24 @@ class WebDriver(IWebDriver):
     def _advance_with_recovery(self, base_url: str, page_number: int) -> bool:
         """Advance to the next page, recovering from hangs and false ends.
 
-        A missing next button is only trusted after a reload, and a failed
-        advance (e.g. a hung browser) is retried on a fresh driver pointed at
-        the next page URL instead of silently ending the category.
+        When no next button is found, the pagination bar's "Page X of Y"
+        decides: before the last page the next page is loaded by URL, and on
+        the last page pagination ends. If the bar can't be read, a missing
+        button is only trusted after a reload. A failed advance (e.g. a hung
+        browser) is retried on a fresh driver pointed at the next page URL
+        instead of silently ending the category.
         """
         outcome = self._advance_outcome()
+        if outcome == PAGINATION_END:
+            position = self._read_page_position()
+            if position is not None:
+                current_page, page_count = position
+                if current_page >= page_count:
+                    self._report_pagination_end(page_number, page_count)
+                    return False
+                # There are more pages, so go to the next one by URL instead
+                # of trusting a missing button.
+                outcome = self._advance_by_url(base_url, page_number, page_count)
         for attempt in range(1, MAX_ADVANCE_RECOVERIES + 1):
             if outcome == PAGINATION_ADVANCED:
                 return True
@@ -569,6 +725,7 @@ class WebDriver(IWebDriver):
                     )
                     outcome = PAGINATION_ERROR
                 if outcome == PAGINATION_END:
+                    self._report_pagination_end(page_number)
                     return False
                 if outcome == PAGINATION_ADVANCED:
                     self.logger.warning(
@@ -894,6 +1051,9 @@ class WebDriver(IWebDriver):
         WebDriverWait(self.driver, 15).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR))
         )
+
+        # A modal dialog locks scrolling, so close it before scrolling
+        self._dismiss_dialogs()
 
         # Simulate scrolling to load more content
         self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight / 2)")

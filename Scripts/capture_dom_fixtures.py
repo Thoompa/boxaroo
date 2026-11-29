@@ -1,8 +1,8 @@
 """Refresh the real-markup fixtures used by Tests/test_dom_contract.py.
 
 Loads the live Woolworths site and saves the browse menu, a category page's
-product count and the first few tiles of its product grid as small HTML
-fragments in Tests/fixtures/dom/. Run it when the
+product count, the first few tiles of its product grid and its pagination bar
+as small HTML fragments in Tests/fixtures/dom/. Run it when the
 site's markup changes, then look at the diff: that diff is the markup change.
 
     python Scripts/capture_dom_fixtures.py [--headed]
@@ -52,6 +52,15 @@ copy.querySelectorAll('script, style, svg, noscript, [class*="mbox"]').forEach(
 );
 var tiles = copy.querySelectorAll(arguments[1]);
 for (var i = arguments[2]; i < tiles.length; i++) { tiles[i].remove(); }
+return copy.outerHTML;
+"""
+
+# The pagination bar ("Page X of Y", page links, next link), without icons.
+CAPTURE_PAGINATION_SCRIPT = """
+var bar = document.querySelector('nav[aria-label="Pagination"]');
+if (!bar) { return ''; }
+var copy = bar.cloneNode(true);
+copy.querySelectorAll('svg').forEach(function (node) { node.remove(); });
 return copy.outerHTML;
 """
 
@@ -114,6 +123,11 @@ def main() -> None:
                 PRODUCT_TILE_SELECTOR,
                 GRID_TILES_KEPT,
             ),
+        )
+        write_fixture(
+            "pagination_current.html",
+            category_url,
+            driver.execute_script(CAPTURE_PAGINATION_SCRIPT),
         )
     finally:
         driver.quit()

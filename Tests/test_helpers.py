@@ -23,6 +23,8 @@ from Code.contracts import (
 )
 from Code import diagnostics, failure_capture
 from Code.web_driver import (
+    DIALOG_CLOSE_BUTTON_SELECTOR,
+    MODAL_DIALOG_SELECTOR,
     NEXT_BUTTON_LOCATORS,
     PRODUCT_GRID_TILE_SELECTOR,
     PRODUCT_TILE_SELECTOR,
@@ -433,6 +435,35 @@ class DummyNextButton:
         return None
 
 
+class DummyCloseButton:
+    """A dialog's close button; records clicks, or raises like a covered one."""
+
+    def __init__(self, events: list[str] | None = None, click_error=None):
+        self.events = events if events is not None else []
+        self._click_error = click_error
+
+    def click(self):
+        if self._click_error is not None:
+            raise self._click_error
+        self.events.append("close")
+
+
+class DummyDialog:
+    """A modal dialog covering the page, with or without a close button."""
+
+    def __init__(self, close_button=None, displayed=True):
+        self.close_button = close_button
+        self._displayed = displayed
+
+    def is_displayed(self):
+        return self._displayed
+
+    def find_elements(self, by, value):
+        if value == DIALOG_CLOSE_BUTTON_SELECTOR and self.close_button:
+            return [self.close_button]
+        return []
+
+
 class DummyProductElement:
     """Configurable test double for a Selenium product element."""
 
@@ -485,10 +516,12 @@ class DummySeleniumSession:
         next_button_selectors: set[tuple[str, str]] | None = None,
         carousel_tiles: list[str] | None = None,
         product_grid_missing: bool = False,
+        dialogs: list[Any] | None = None,
     ):
         self.pages = pages or [["A", "B"], ["C", "D"]]
         self._carousel_tiles = carousel_tiles or []
         self._product_grid_missing = product_grid_missing
+        self.dialogs = dialogs or []
         self.page_urls = page_urls or [
             f"page-{index + 1}" for index in range(len(self.pages))
         ]
@@ -530,6 +563,18 @@ class DummySeleniumSession:
             return [] if self._product_grid_missing else self.pages[self.page_index]
         if by == "css selector" and value == PRODUCT_TILE_SELECTOR:
             return self.pages[self.page_index] + self._carousel_tiles
+        if by == "css selector" and value == MODAL_DIALOG_SELECTOR:
+            return self.dialogs
+        if (by, value) in self._next_button_selectors:
+            # Like a real page: the next link is in the DOM, shown or hidden.
+            has_next = self.page_index < len(self.pages) - 1
+            if has_next and not self._next_button_missing:
+                return [
+                    DummyNextButton(
+                        self._next_button_href,
+                        displayed=self._next_button_displayed,
+                    )
+                ]
         return []
 
     def find_element(self, by, value):

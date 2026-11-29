@@ -93,7 +93,7 @@ class WoolworthsCategoryDataNormaliser:
             )
             category_total, total_capped = self._sanitize_expected_total(raw_total)
             if raw_total is not None and category_total is None:
-                self.logger.log(
+                self.logger.warning(
                     f"{category_name} total count {raw_total} is below the trusted "
                     f"minimum ({self.MIN_TRUSTED_TOTAL}); treating as unknown"
                 )

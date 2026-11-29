@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from Code import woolworths_category_source
+from Code import web_driver, woolworths_category_source
 from Code.product_parser import ProductParser
 from Code.web_driver import PRODUCT_GRID_TILE_SELECTOR, WebDriver
 from Tests.test_helpers import (
@@ -359,3 +359,84 @@ def test_product_tiles_are_read_from_current_markup(saved_page, selenium_driver)
     for name, price, unit_price, _promotion, sku in result["products"]:
         assert name and price.startswith("$") and "/" in unit_price
         assert sku.isdigit()
+
+
+# ============================================================
+# Modal dialogs
+# ============================================================
+
+# The "What's new" promo and the side cart as on the live page (29 Nov 2026
+# capture). The promo locks scrolling while open; its close button's handler is
+# stood in for by one that removes it and unlocks the page, as the site does.
+DIALOGS_MARKUP = """
+<div data-testid="content-dialog-container" class="content-dialog_core-content-dialog-container__9wowY">
+  <div class="base-modal_core-modal-overlay__3xe0o base-modal_show__ZUN3e"></div>
+  <div id="_r_0_" class="base-modal_core-base-modal__xMRnF promo-modal_promo-modal__a_5FU"
+       aria-modal="true" role="dialog" tabindex="-1" aria-labelledby="_r_1_">
+    <div class="base-modal_core-modal-header__cwj5a"><h2 id="_r_1_">What's new</h2></div>
+    <button class="base-modal_core-dismiss-button__VRetb" aria-label="Close" type="button"
+            onclick="this.closest('[role=dialog]').remove(); document.body.style.overflow = '';">X</button>
+  </div>
+</div>
+<div role="dialog" class="drawer ng-tns-c2310590361-1" aria-modal="false">
+  <button aria-label="Close" onclick="window.cartCloses = (window.cartCloses || 0) + 1;">Close cart</button>
+</div>
+<script>document.body.style.overflow = 'hidden';</script>
+"""
+
+
+def test_the_whats_new_dialog_is_closed_and_the_page_can_scroll_again(
+    saved_page, selenium_driver, monkeypatch
+):
+    # GIVEN: a page under the "What's new" dialog, with scrolling locked
+    monkeypatch.setattr(web_driver.time, "sleep", lambda _: None)
+    browser = saved_page(DIALOGS_MARKUP)
+    reader = tile_reader(selenium_driver)
+
+    # WHEN: dialogs are dismissed
+    reader._dismiss_dialogs()
+
+    # THEN: the promo is gone and scrolling is unlocked, and the side cart
+    # (not a modal) was left alone
+    assert (
+        browser.execute_script(
+            "return document.querySelectorAll('[aria-modal=\"true\"]').length"
+        )
+        == 0
+    )
+    assert browser.execute_script("return document.body.style.overflow") == ""
+    assert browser.execute_script("return window.cartCloses || 0") == 0
+
+
+# ============================================================
+# Pagination bar
+# ============================================================
+
+
+def test_page_position_is_read_from_current_pagination_markup(
+    saved_page, selenium_driver
+):
+    # GIVEN: a capture of the current pagination bar ("Page 9 of 14"), whose
+    # page-number links follow the indicator
+    saved_page(FIXTURE_DIR / "pagination_current.html")
+
+    # WHEN: the page position is read
+    position = tile_reader(selenium_driver)._read_page_position()
+
+    # THEN: the indicator alone is read, not the links run into it
+    assert position == (9, 14)
+
+
+def test_page_position_is_read_while_the_bar_is_hidden(saved_page, selenium_driver):
+    # GIVEN: the pagination bar, hidden as Selenium saw it under a modal dialog
+    browser = saved_page(FIXTURE_DIR / "pagination_current.html")
+    browser.execute_script(
+        "document.querySelector('nav[aria-label=\"Pagination\"]')"
+        ".style.display = 'none';"
+    )
+
+    # WHEN: the page position is read
+    position = tile_reader(selenium_driver)._read_page_position()
+
+    # THEN: it is still read
+    assert position == (9, 14)

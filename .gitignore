@@ -16,3 +16,6 @@ Deploy/boxaroo-long-categories.*
 !Deploy/boxaroo-long-categories.example.*
 Deploy/boxaroo-rpi-import.*
 Scripts/import_rpi.sh
+# Claude working notes stay local; shared project settings stay tracked
+.claude/*
+!.claude/settings.json
