@@ -1,4 +1,3 @@
-import math
 import re
 import os
 import platform
@@ -46,6 +45,18 @@ NEXT_BUTTON_LOCATORS = (
 MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"]'
 DIALOG_CLOSE_BUTTON_SELECTOR = 'button[aria-label="Close"]'
 
+# The "Page X of Y" indicator in the pagination bar. Only the indicator is read:
+# the page-number links follow it, so the whole bar's text runs together
+# ("Page 1 of 2781234...").
+PAGINATION_INDICATOR_SELECTOR = 'nav[aria-label="Pagination"] [role="region"]'
+PAGE_POSITION_PATTERN = re.compile(r"page\s*(\d+)\s*of\s*(\d+)", re.IGNORECASE)
+# Reads the indicator's text by script, which works even while Selenium
+# considers the bar not displayed.
+PAGE_POSITION_SCRIPT = """
+var indicator = document.querySelector(arguments[0]);
+return indicator ? indicator.textContent : '';
+"""
+
 
 PAGINATION_ADVANCED = "advanced"
 PAGINATION_END = "end"
@@ -73,9 +84,6 @@ PAGE_RETRY_BUDGET = 3
 CATEGORY_RETRY_BUDGET = 6
 # Seconds to wait before the Nth retry of a timeout (a crash is retried at once).
 TIMEOUT_BACKOFF_SECONDS = (30, 60, 120)
-# Products per results page; with the category total this gives the page
-# pagination should reach.
-PRODUCTS_PER_PAGE = 36
 
 
 class WebDriver(IWebDriver):
@@ -89,9 +97,6 @@ class WebDriver(IWebDriver):
     _pages_this_driver = 0
     _last_read_seconds: float | None = None
     _failure_capturer: failure_capture.FailureCapturer | None = None
-    # The category total last read from the page, to know how many pages to
-    # expect, and why the last advance found no next button.
-    _category_total: int | None = None
     _pagination_stop_reason = ""
 
     @staticmethod
@@ -470,15 +475,6 @@ class WebDriver(IWebDriver):
         raw_text = self.execute_script(
             script, PRODUCT_GRID_TILE_SELECTOR, PRODUCT_TILE_SELECTOR
         )
-        total = WebDriver._parse_category_total(raw_text)
-        # A count of the tiles on the page is not the category's size, so it
-        # is not used to judge how many pages there should be.
-        is_tile_count = str(raw_text or "").startswith("product-tiles:")
-        self._category_total = None if is_tile_count else total
-        return total
-
-    @staticmethod
-    def _parse_category_total(raw_text: Any) -> int | None:
         if not raw_text or not raw_text.strip():
             return None
 
@@ -627,21 +623,40 @@ class WebDriver(IWebDriver):
             return "no next link in the page"
         return f"next link in the page but not displayed ({', '.join(matched)})"
 
-    def _report_pagination_end(self, page_number: int) -> None:
+    def _report_pagination_end(
+        self, page_number: int, page_count: int | None = None
+    ) -> None:
         """Log why pagination ended once the end is confirmed."""
         reason = self._pagination_stop_reason or "reason not recorded"
-        expected = self._expected_pages() or "unknown"
-        self.logger.log(
-            f"Pagination end on page {page_number} (expected pages: {expected}): "
-            f"{reason}"
+        where = (
+            f"page {page_number} of {page_count}"
+            if page_count is not None
+            else f"page {page_number} (page count unknown)"
         )
+        self.logger.log(f"Pagination end on {where}: {reason}")
 
-    def _expected_pages(self) -> int | None:
-        """The number of pages the category total implies, or None if unknown."""
-        total = self._category_total
-        return math.ceil(total / PRODUCTS_PER_PAGE) if total else None
+    def _read_page_position(self) -> tuple[int, int] | None:
+        """Return (current page, page count) from the pagination bar.
 
-    def _advance_by_url(self, base_url: str, page_number: int) -> str:
+        None when the bar can't be read, so callers fall back to confirming
+        the end with a reload.
+        """
+        try:
+            text = self.driver.execute_script(
+                PAGE_POSITION_SCRIPT, PAGINATION_INDICATOR_SELECTOR
+            )
+        except Exception as exc:
+            self.logger.debug(
+                "Could not read the pagination bar: "
+                f"{type(exc).__name__}: {diagnostics.first_line(str(exc))}"
+            )
+            return None
+        match = PAGE_POSITION_PATTERN.search(text if isinstance(text, str) else "")
+        if not match:
+            return None
+        return int(match.group(1)), int(match.group(2))
+
+    def _advance_by_url(self, base_url: str, page_number: int, page_count: int) -> str:
         """Go to the next page by its URL when the next button can't be used.
 
         This is the same request following the button's link makes (its href is
@@ -652,7 +667,7 @@ class WebDriver(IWebDriver):
         reason = self._pagination_stop_reason or "reason not recorded"
         self.logger.log(
             f"Next button not usable on page {page_number} ({reason}); "
-            f"going to page {next_page} of {self._expected_pages()} by URL"
+            f"going to page {next_page} of {page_count} by URL"
         )
         try:
             time.sleep(random.uniform(1, 2))
@@ -677,22 +692,24 @@ class WebDriver(IWebDriver):
     def _advance_with_recovery(self, base_url: str, page_number: int) -> bool:
         """Advance to the next page, recovering from hangs and false ends.
 
-        A missing next button before the last page the category total implies
-        is skipped by going to the next page's URL. Otherwise a missing button
-        is only trusted after a reload, and a failed advance (e.g. a hung
+        When no next button is found, the pagination bar's "Page X of Y"
+        decides: before the last page the next page is loaded by URL, and on
+        the last page pagination ends. If the bar can't be read, a missing
+        button is only trusted after a reload. A failed advance (e.g. a hung
         browser) is retried on a fresh driver pointed at the next page URL
         instead of silently ending the category.
         """
         outcome = self._advance_outcome()
-        expected_pages = self._expected_pages()
-        if (
-            outcome == PAGINATION_END
-            and expected_pages is not None
-            and page_number < expected_pages
-        ):
-            # The total says there are more pages, so don't trust the missing
-            # button (on a slow host it may not have rendered yet).
-            outcome = self._advance_by_url(base_url, page_number)
+        if outcome == PAGINATION_END:
+            position = self._read_page_position()
+            if position is not None:
+                current_page, page_count = position
+                if current_page >= page_count:
+                    self._report_pagination_end(page_number, page_count)
+                    return False
+                # There are more pages, so go to the next one by URL instead
+                # of trusting a missing button.
+                outcome = self._advance_by_url(base_url, page_number, page_count)
         for attempt in range(1, MAX_ADVANCE_RECOVERIES + 1):
             if outcome == PAGINATION_ADVANCED:
                 return True

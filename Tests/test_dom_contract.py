@@ -406,3 +406,37 @@ def test_the_whats_new_dialog_is_closed_and_the_page_can_scroll_again(
     )
     assert browser.execute_script("return document.body.style.overflow") == ""
     assert browser.execute_script("return window.cartCloses || 0") == 0
+
+
+# ============================================================
+# Pagination bar
+# ============================================================
+
+
+def test_page_position_is_read_from_current_pagination_markup(
+    saved_page, selenium_driver
+):
+    # GIVEN: a capture of the current pagination bar ("Page 9 of 14"), whose
+    # page-number links follow the indicator
+    saved_page(FIXTURE_DIR / "pagination_current.html")
+
+    # WHEN: the page position is read
+    position = tile_reader(selenium_driver)._read_page_position()
+
+    # THEN: the indicator alone is read, not the links run into it
+    assert position == (9, 14)
+
+
+def test_page_position_is_read_while_the_bar_is_hidden(saved_page, selenium_driver):
+    # GIVEN: the pagination bar, hidden as Selenium saw it under a modal dialog
+    browser = saved_page(FIXTURE_DIR / "pagination_current.html")
+    browser.execute_script(
+        "document.querySelector('nav[aria-label=\"Pagination\"]')"
+        ".style.display = 'none';"
+    )
+
+    # WHEN: the page position is read
+    position = tile_reader(selenium_driver)._read_page_position()
+
+    # THEN: it is still read
+    assert position == (9, 14)

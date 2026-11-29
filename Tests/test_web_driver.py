@@ -1551,30 +1551,35 @@ def _record_captures(driver):
     return captures
 
 
+def _page_bar(driver, page_count):
+    """The pagination bar shows "Page X of page_count" for the current page."""
+    driver._read_page_position = lambda: (driver.driver.page_index + 1, page_count)
+
+
 def test_missing_next_button_before_the_last_page_goes_to_the_next_page_by_url(
     monkeypatch,
 ):
-    # GIVEN: a 3-page category (108 products) whose next button never shows
+    # GIVEN: a 3-page category whose next button never shows
     _patch_fast_driver(monkeypatch)
     driver = DummyWebDriverHarness()
     driver.driver = DummySeleniumSession(
         pages=[["A", "B"], ["C", "D"], ["E", "F"]], page_urls=RECOVERY_PAGE_URLS
     )
-    driver._category_total = 108
+    _page_bar(driver, 3)
     _end_with_reason(driver, "no next link in the page")
     reloads = _record_reloads(driver)
 
     # WHEN: the products are retrieved
     result = WebDriver.get_products(driver, _collect)
 
-    # THEN: pages 2 and 3 are reached by URL without reloads, and only the
-    # end on page 3 is confirmed with a reload
+    # THEN: pages 2 and 3 are reached by URL, and the bar's "Page 3 of 3" ends
+    # pagination without a reload
     assert result["products"] == ["A", "B", "C", "D", "E", "F"]
     assert driver.driver.called == [
         ("get", RECOVERY_PAGE_URLS[1]),
         ("get", RECOVERY_PAGE_URLS[2]),
     ]
-    assert len(reloads) == 1
+    assert reloads == []
     assert (
         "INFO",
         (
@@ -1584,18 +1589,38 @@ def test_missing_next_button_before_the_last_page_goes_to_the_next_page_by_url(
     ) in driver.logger.records
     assert (
         "INFO",
-        "Pagination end on page 3 (expected pages: 3): no next link in the page",
+        "Pagination end on page 3 of 3: no next link in the page",
     ) in driver.logger.records
 
 
-def test_missing_next_button_with_unknown_total_is_confirmed_by_reload(monkeypatch):
-    # GIVEN: a category whose total could not be read and no next button
+def test_last_page_shown_by_the_page_bar_ends_without_a_reload(monkeypatch):
+    # GIVEN: a single-page category whose bar shows "Page 1 of 1"
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(pages=[["A", "B"]], page_urls=["page-1"])
+    _page_bar(driver, 1)
+    _end_with_reason(driver, "no next link in the page")
+    reloads = _record_reloads(driver)
+
+    # WHEN: the products are retrieved
+    result = WebDriver.get_products(driver, _collect)
+
+    # THEN: pagination ends at once, with no reload and no page guessed by URL
+    assert result["products"] == ["A", "B"]
+    assert reloads == []
+    assert driver.driver.called == []
+
+
+def test_missing_next_button_with_unreadable_page_bar_is_confirmed_by_reload(
+    monkeypatch,
+):
+    # GIVEN: a page whose pagination bar can't be read, and no next button
     _patch_fast_driver(monkeypatch)
     driver = DummyWebDriverHarness()
     driver.driver = DummySeleniumSession(
         pages=[["A", "B"], ["C", "D"]], page_urls=RECOVERY_PAGE_URLS[:2]
     )
-    driver._category_total = None
+    driver._read_page_position = lambda: None
     _end_with_reason(driver, "no next link in the page")
     reloads = _record_reloads(driver)
 
@@ -1608,7 +1633,7 @@ def test_missing_next_button_with_unknown_total_is_confirmed_by_reload(monkeypat
     assert len(reloads) == 1
     assert (
         "INFO",
-        "Pagination end on page 1 (expected pages: unknown): no next link in the page",
+        "Pagination end on page 1 (page count unknown): no next link in the page",
     ) in driver.logger.records
 
 
@@ -1623,7 +1648,7 @@ def test_failed_url_advance_is_retried_on_a_fresh_driver(monkeypatch):
         pages=[["A", "B"], ["C", "D"]], page_urls=RECOVERY_PAGE_URLS[:2]
     )
     driver._create_fresh_driver = factory
-    driver._category_total = 72
+    _page_bar(driver, 2)
     _end_with_reason(driver, "no next link in the page")
     _record_reloads(driver)
     captures = _record_captures(driver)
@@ -1644,6 +1669,43 @@ def test_failed_url_advance_is_retried_on_a_fresh_driver(monkeypatch):
         level == "WARNING" and "Going to page 2 by URL failed" in message
         for level, message in driver.logger.records
     )
+
+
+@pytest.mark.parametrize(
+    ("indicator_text", "expected"),
+    [
+        ("Page 3 of 14", (3, 14)),
+        ("Page\n  1\n of \n278", (1, 278)),
+        ("", None),
+        (None, None),
+        ("Showing results", None),
+    ],
+    ids=["plain", "spread-over-lines", "empty", "no-bar", "unrecognised"],
+)
+def test_page_position_is_read_from_the_page_bar_text(indicator_text, expected):
+    # GIVEN: a pagination bar indicator with this text
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(script_result=indicator_text)
+
+    # WHEN: the page position is read
+    position = WebDriver._read_page_position(driver)
+
+    # THEN: the current page and page count are parsed, or None if absent
+    assert position == expected
+
+
+def test_a_failed_page_bar_read_is_treated_as_unreadable():
+    # GIVEN: a browser that fails the script reading the bar
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        script_side_effect=WebDriverException("tab crashed")
+    )
+
+    # WHEN: the page position is read
+    position = WebDriver._read_page_position(driver)
+
+    # THEN: it is unknown, so pagination falls back to the reload check
+    assert position is None
 
 
 def test_pagination_stop_reason_names_a_next_link_that_is_hidden(monkeypatch):
@@ -1674,32 +1736,6 @@ def test_pagination_stop_reason_says_when_there_is_no_next_link(monkeypatch):
     # THEN: pagination stops, and the reason says there is no next link
     assert outcome == "end"
     assert driver._pagination_stop_reason.endswith("no next link in the page")
-
-
-def test_category_total_is_remembered_for_judging_the_page_count():
-    # GIVEN: a page showing the category total
-    driver = DummyWebDriverHarness()
-    driver._category_total_script_response = "1 – 36 of 483 Products"
-
-    # WHEN: the category total is read
-    total = driver.get_category_total_items()
-
-    # THEN: it is returned and kept for judging how many pages there are
-    assert total == 483
-    assert driver._category_total == 483
-
-
-def test_a_tile_count_is_not_remembered_as_the_category_total():
-    # GIVEN: a page with no count text, so the total falls back to a tile count
-    driver = DummyWebDriverHarness()
-    driver._category_total_script_response = "product-tiles:44"
-
-    # WHEN: the category total is read
-    total = driver.get_category_total_items()
-
-    # THEN: the count is still returned, but not used to judge the page count
-    assert total == 44
-    assert driver._category_total is None
 
 
 # ============================================================
