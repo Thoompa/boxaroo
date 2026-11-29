@@ -530,6 +530,16 @@ class DummySeleniumSession:
             return [] if self._product_grid_missing else self.pages[self.page_index]
         if by == "css selector" and value == PRODUCT_TILE_SELECTOR:
             return self.pages[self.page_index] + self._carousel_tiles
+        if (by, value) in self._next_button_selectors:
+            # Like a real page: the next link is in the DOM, shown or hidden.
+            has_next = self.page_index < len(self.pages) - 1
+            if has_next and not self._next_button_missing:
+                return [
+                    DummyNextButton(
+                        self._next_button_href,
+                        displayed=self._next_button_displayed,
+                    )
+                ]
         return []
 
     def find_element(self, by, value):
