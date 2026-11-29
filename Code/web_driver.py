@@ -37,6 +37,15 @@ NEXT_BUTTON_LOCATORS = (
     (By.CSS_SELECTOR, ".paging-next"),
 )
 
+# A modal dialog covering the page, such as the "What's new" promo shown from
+# Nov 2026, and its close button. While it is open the page sets
+# `body { overflow: hidden }`, which stops scrolling and makes Selenium treat
+# everything below the fold, the next button included, as not displayed. The
+# side cart is also a role="dialog" but has aria-modal="false", so it is left
+# alone.
+MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"]'
+DIALOG_CLOSE_BUTTON_SELECTOR = 'button[aria-label="Close"]'
+
 
 PAGINATION_ADVANCED = "advanced"
 PAGINATION_END = "end"
@@ -502,6 +511,9 @@ class WebDriver(IWebDriver):
         """Try to move to the next page and report why we did or did not."""
         self._pagination_stop_reason = ""
         try:
+            # The dialog may have opened after the page was read
+            self._dismiss_dialogs()
+
             # Wait briefly for next button; if not found, we may be at the end.
             try:
                 next_button = self._find_next_button(timeout=next_button_timeout)
@@ -558,6 +570,39 @@ class WebDriver(IWebDriver):
                 f"Pagination error: unexpected error during advancement ({type(exc).__name__}: {exc})"
             )
             return PAGINATION_ERROR
+
+    def _dismiss_dialogs(self) -> None:
+        """Close any modal dialog covering the page, as a user would.
+
+        Looks for the dialog first and only then for its close button. An error
+        while looking (e.g. a crashed tab) is left to the caller's retry
+        handling; closing an open dialog is best effort and never raises.
+        """
+        dialogs = self.driver.find_elements(By.CSS_SELECTOR, MODAL_DIALOG_SELECTOR)
+        for dialog in dialogs:
+            try:
+                if not dialog.is_displayed():
+                    continue
+                buttons = dialog.find_elements(
+                    By.CSS_SELECTOR, DIALOG_CLOSE_BUTTON_SELECTOR
+                )
+                if not buttons:
+                    self.logger.debug(
+                        "A dialog covers the page but has no close button"
+                    )
+                    continue
+                try:
+                    buttons[0].click()
+                except Exception:
+                    # Covered or animating: a script click still closes it
+                    self.driver.execute_script("arguments[0].click();", buttons[0])
+                time.sleep(random.uniform(0.5, 1.5))
+                self.logger.log(f"Closed a dialog covering page {self._current_page}")
+            except Exception as exc:
+                self.logger.debug(
+                    "Could not close a dialog: "
+                    f"{type(exc).__name__}: {diagnostics.first_line(str(exc))}"
+                )
 
     def _stop_pagination(self, reason: str) -> str:
         """Record why pagination stopped, for the end-of-category report."""
@@ -989,6 +1034,9 @@ class WebDriver(IWebDriver):
         WebDriverWait(self.driver, 15).until(
             EC.presence_of_element_located((By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR))
         )
+
+        # A modal dialog locks scrolling, so close it before scrolling
+        self._dismiss_dialogs()
 
         # Simulate scrolling to load more content
         self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight / 2)")

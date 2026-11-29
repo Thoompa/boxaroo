@@ -3,6 +3,8 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 from Code.web_driver import WebDriver
 import Code.web_driver as web_driver_module
 from Tests.test_helpers import (
+    DummyCloseButton,
+    DummyDialog,
     DummyWebDriverHarness,
     DummyWait,
     DummySeleniumSession,
@@ -1698,3 +1700,119 @@ def test_a_tile_count_is_not_remembered_as_the_category_total():
     # THEN: the count is still returned, but not used to judge the page count
     assert total == 44
     assert driver._category_total is None
+
+
+# ============================================================
+# Modal dialogs – the "What's new" promo locks scrolling (29 Nov captures)
+# ============================================================
+
+
+def test_an_open_dialog_is_closed_with_a_click(monkeypatch):
+    # GIVEN: a page with an open modal dialog
+    _patch_fast_driver(monkeypatch)
+    button = DummyCloseButton()
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
+
+    # WHEN: dialogs are dismissed
+    WebDriver._dismiss_dialogs(driver)
+
+    # THEN: its close button is clicked and the closing is logged
+    assert button.events == ["close"]
+    assert ("INFO", "Closed a dialog covering page 1") in driver.logger.records
+
+
+def test_a_dialog_whose_button_cannot_be_clicked_is_closed_by_script(monkeypatch):
+    # GIVEN: an open dialog whose close button rejects a normal click
+    _patch_fast_driver(monkeypatch)
+    button = DummyCloseButton(click_error=WebDriverException("click intercepted"))
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
+    scripts = []
+    driver.driver.execute_script = lambda script, *args: scripts.append((script, args))
+
+    # WHEN: dialogs are dismissed
+    WebDriver._dismiss_dialogs(driver)
+
+    # THEN: the button is clicked by script instead
+    assert scripts == [("arguments[0].click();", (button,))]
+    assert ("INFO", "Closed a dialog covering page 1") in driver.logger.records
+
+
+@pytest.mark.parametrize(
+    "dialogs",
+    [
+        [],
+        [DummyDialog(DummyCloseButton(), displayed=False)],
+        [DummyDialog(close_button=None)],
+    ],
+    ids=["no-dialog", "hidden-dialog", "dialog-without-close-button"],
+)
+def test_nothing_is_clicked_unless_an_open_dialog_has_a_close_button(
+    monkeypatch, dialogs
+):
+    # GIVEN: no dialog, a hidden one, or one with no close button
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=dialogs)
+
+    # WHEN: dialogs are dismissed
+    WebDriver._dismiss_dialogs(driver)
+
+    # THEN: nothing is closed
+    assert not any("Closed a dialog" in message for _, message in driver.logger.records)
+    for dialog in dialogs:
+        if dialog.close_button:
+            assert dialog.close_button.events == []
+
+
+def test_a_failed_dialog_check_is_left_to_the_retry_handling(monkeypatch):
+    # GIVEN: a crashed tab, so looking for a dialog raises
+    _patch_fast_driver(monkeypatch)
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession()
+
+    def crashed(by, value):
+        raise WebDriverException("tab crashed")
+
+    driver.driver.find_elements = crashed
+
+    # WHEN/THEN: the error is not swallowed
+    with pytest.raises(WebDriverException):
+        WebDriver._dismiss_dialogs(driver)
+
+
+def test_a_page_read_closes_the_dialog_before_scrolling(monkeypatch):
+    # GIVEN: a page whose tiles have loaded under an open dialog
+    _patch_fast_driver(monkeypatch)
+    events = []
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(
+        pages=[["A", "B"]], dialogs=[DummyDialog(DummyCloseButton(events))]
+    )
+    driver.driver.execute_script = lambda script, *args: (
+        events.append("scroll") if "scrollTo" in script else None
+    )
+
+    # WHEN: the page is read
+    WebDriver._read_page(driver, 1)
+
+    # THEN: the dialog is closed first, so the page can scroll
+    assert events[0] == "close"
+    assert "scroll" in events[1:]
+
+
+def test_an_advance_closes_a_dialog_that_opened_after_the_page_was_read(
+    monkeypatch,
+):
+    # GIVEN: a dialog over the page when the next button is looked for
+    _patch_fast_driver(monkeypatch)
+    button = DummyCloseButton()
+    driver = DummyWebDriverHarness()
+    driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
+
+    # WHEN: an advance is attempted
+    WebDriver._advance_outcome(driver)
+
+    # THEN: the dialog is closed before the button is looked for
+    assert button.events == ["close"]
