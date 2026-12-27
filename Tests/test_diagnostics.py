@@ -5,7 +5,7 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 
 import Code.web_driver as web_driver_module
 from Code import diagnostics
-from Code.web_driver import WebDriver
+from Code.woolworths_web_driver import WoolworthsWebDriver
 from Tests.test_helpers import (
     DummyBrokenPsutil,
     DummyCaptureSession,
@@ -148,7 +148,7 @@ def test_a_page_stats_line_is_logged_after_each_page_read(monkeypatch):
     driver = _capture_driver()
 
     # WHEN: the products are retrieved
-    WebDriver.get_products(driver, _collect, category_name="dairy")
+    WoolworthsWebDriver.get_products(driver, _collect, category_name="dairy")
 
     # THEN: one INFO line per page, each with every key
     lines = [
@@ -181,7 +181,7 @@ def test_pages_this_driver_restarts_after_the_driver_is_replaced(monkeypatch):
     driver.driver.find_elements = crash_on_page_two
 
     # WHEN: the products are retrieved
-    WebDriver.get_products(driver, _collect, category_name="dairy")
+    WoolworthsWebDriver.get_products(driver, _collect, category_name="dairy")
 
     # THEN: the count starts again from one on the fresh driver
     lines = [

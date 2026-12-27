@@ -23,8 +23,8 @@ from Code.supermarket_factory import (
     ISuperMarket,
     resolve_supermarket,
     supermarket_factory,
+    web_driver_class_for,
 )
-from Code.web_driver import WebDriver
 
 
 def _build_output_file_name(
@@ -64,6 +64,7 @@ def _build_run_context(
 
 def _prepare_runtime_dependencies(
     *,
+    selected_supermarket: Supermarket,
     file_handler,
     logger,
     web_driver,
@@ -87,7 +88,7 @@ def _prepare_runtime_dependencies(
             else 12
         )
         file_handler = file_handler or FileHandler(file_name, file_path, header, logger)
-        web_driver = WebDriver(
+        web_driver = web_driver_class_for(selected_supermarket)(
             logger=logger,
             headless=headless,
             proxy_server=proxy_server,
@@ -188,6 +189,7 @@ def main(
     ) = _build_run_context(default_list_size, category, supermarket)
 
     file_handler, web_driver, injected_web_driver = _prepare_runtime_dependencies(
+        selected_supermarket=selected_supermarket,
         file_handler=file_handler,
         logger=logger,
         web_driver=web_driver,

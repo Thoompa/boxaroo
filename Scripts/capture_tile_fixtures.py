@@ -18,7 +18,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from Code.logger import ILogger  # noqa: E402
-from Code.web_driver import WebDriver  # noqa: E402
+from Code.woolworths_web_driver import WoolworthsWebDriver  # noqa: E402
 
 FIXTURE_DIR = PROJECT_ROOT / "Tests" / "fixtures" / "tiles"
 BASE_URL = "https://www.woolworths.com.au/shop/browse/"
@@ -49,7 +49,7 @@ class QuietLogger(ILogger):
         print(f"ERROR: {message}")
 
 
-def capture_first_page(driver: WebDriver, category: str) -> list[str]:
+def capture_first_page(driver: WoolworthsWebDriver, category: str) -> list[str]:
     tiles: list[str] = []
 
     def record(payloads, page_number):
@@ -71,7 +71,7 @@ def main() -> None:
     args = parser.parse_args()
 
     FIXTURE_DIR.mkdir(parents=True, exist_ok=True)
-    driver = WebDriver(logger=QuietLogger(), headless=not args.headed)
+    driver = WoolworthsWebDriver(logger=QuietLogger(), headless=not args.headed)
     try:
         for category in args.categories:
             tiles = capture_first_page(driver, category)

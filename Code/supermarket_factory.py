@@ -8,13 +8,16 @@ from Code.contracts import (
 from Code.file_handler import IFileHandler
 from Code.logger import ILogger
 from Code.product_parser import IProductParser
+from Code.web_driver import WebDriver
 from Code.woolworths import Woolworths
+from Code.woolworths_web_driver import WoolworthsWebDriver
 
 __all__ = [
     "ISuperMarket",
     "Supermarket",
     "resolve_supermarket",
     "supermarket_factory",
+    "web_driver_class_for",
 ]
 
 
@@ -39,6 +42,20 @@ def resolve_supermarket(supermarket: str | Supermarket | None) -> Supermarket:
 SUPERMARKET_REGISTRY = {
     Supermarket.WOOLWORTHS: Woolworths,
 }
+
+WEB_DRIVER_REGISTRY: dict[Supermarket, type[WebDriver]] = {
+    Supermarket.WOOLWORTHS: WoolworthsWebDriver,
+}
+
+
+def web_driver_class_for(supermarket: Supermarket) -> type[WebDriver]:
+    """Return the browser driver that can read this supermarket's pages."""
+    try:
+        return WEB_DRIVER_REGISTRY[supermarket]
+    except KeyError as exc:
+        raise ValueError(
+            f"No web driver registered for supermarket '{supermarket.value}'"
+        ) from exc
 
 
 def supermarket_factory(

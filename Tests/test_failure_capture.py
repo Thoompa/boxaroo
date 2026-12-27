@@ -6,7 +6,7 @@ from selenium.common.exceptions import TimeoutException, WebDriverException
 
 import Code.web_driver as web_driver_module
 from Code import diagnostics, failure_capture
-from Code.web_driver import WebDriver
+from Code.woolworths_web_driver import WoolworthsWebDriver
 from Tests.test_helpers import (
     DummyBrokenPsutil,
     DummyCaptureSession,
@@ -82,7 +82,7 @@ def test_a_timeout_failure_saves_a_screenshot_source_and_metadata(
     driver = _capture_driver(body_text=ACCESS_DENIED_PAGE)
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect, category_name="dairy")
+    result = WoolworthsWebDriver.get_products(driver, _collect, category_name="dairy")
 
     # THEN: the category still completes after the retry
     assert result["products"] == ["A", "B", "C", "D"]
@@ -137,7 +137,7 @@ def test_a_failed_screenshot_is_recorded_and_the_retry_still_happens(
     driver.driver.find_elements = crash_once
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect, category_name="dairy")
+    result = WoolworthsWebDriver.get_products(driver, _collect, category_name="dairy")
 
     # THEN: the original exception still drove a normal retry
     assert result["products"] == ["A", "B", "C", "D"]
@@ -161,7 +161,9 @@ def test_a_failure_past_the_retry_budget_is_still_captured_and_not_retried(
     driver.category_retries = web_driver_module.CATEGORY_RETRY_BUDGET
 
     # WHEN: the budget check runs for a failure
-    retried = WebDriver._begin_retry(driver, TimeoutException("slow"), 1, "x", "y")
+    retried = WoolworthsWebDriver._begin_retry(
+        driver, TimeoutException("slow"), 1, "x", "y"
+    )
 
     # THEN: it simply declines to retry, and a capture was still attempted
     assert retried is False
@@ -389,7 +391,7 @@ def test_a_capture_skipped_at_the_limit_is_logged(monkeypatch, tmp_path):
     driver._failure_capturer = failure_capture.FailureCapturer(max_captures=0)
 
     # WHEN: a failure is captured
-    WebDriver._capture_failure(driver, TimeoutException("slow"), 1)
+    WoolworthsWebDriver._capture_failure(driver, TimeoutException("slow"), 1)
 
     # THEN: the skip is warned about and nothing is written
     assert any(

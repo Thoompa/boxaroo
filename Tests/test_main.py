@@ -66,8 +66,8 @@ def test_main_does_not_create_webdriver_when_file_handler_init_raises(monkeypatc
         lambda *args, **kwargs: DummyFileHandler(error_on_init=True),
     )
     monkeypatch.setattr(
-        "Code.main.WebDriver",
-        lambda *args, **kwargs: DummyWebDriver(error_on_init=True),
+        "Code.main.web_driver_class_for",
+        lambda supermarket: lambda *args, **kwargs: DummyWebDriver(error_on_init=True),
     )
 
     # WHEN: main() is invoked without an injected web driver
@@ -106,7 +106,9 @@ def test_main_wires_webdriver_constructor_args(monkeypatch, hard_driver_reset):
         captured_kwargs = kwargs
         return DummyWebDriver()
 
-    monkeypatch.setattr("Code.main.WebDriver", capture_web_driver)
+    monkeypatch.setattr(
+        "Code.main.web_driver_class_for", lambda supermarket: capture_web_driver
+    )
     supermarket = DummySupermarket(logger=logger)
     monkeypatch.setattr(
         "Code.main.supermarket_factory", lambda *args, **kwargs: supermarket
@@ -273,7 +275,10 @@ def test_main_uses_category_in_output_file_name_when_category_override_is_set(
         return DummyFileHandler()
 
     monkeypatch.setattr("Code.main.FileHandler", capture_file_handler)
-    monkeypatch.setattr("Code.main.WebDriver", lambda *args, **kwargs: DummyWebDriver())
+    monkeypatch.setattr(
+        "Code.main.web_driver_class_for",
+        lambda supermarket: lambda *args, **kwargs: DummyWebDriver(),
+    )
     monkeypatch.setattr(
         "Code.main.supermarket_factory",
         lambda *args, **kwargs: DummySupermarket(logger=logger),
