@@ -6,7 +6,9 @@ page of products. That replaces several browser calls per tile, which is what
 makes a page slow on the scheduled-run host.
 
 The browser is not disguised for Coles (no selenium-stealth, no hidden
-automation flags). If Coles refuses it, the run stops and says so. Start-up,
+automation flags). If Coles refuses it, a headless run stops and says so. A
+visible run waits for the person watching to do Coles' check themselves, then
+carries on in the same browser; the scraper never touches the check. Start-up,
 retries, pagination and random pauses are shared, in `Code/web_driver.py`.
 """
 
@@ -14,7 +16,14 @@ import math
 import random
 import time
 from typing import Any
+from urllib.parse import urlparse
 
+from selenium.common.exceptions import (
+    InvalidSessionIdException,
+    NoSuchWindowException,
+    TimeoutException,
+    WebDriverException,
+)
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
 
@@ -24,12 +33,22 @@ from Code.web_driver import WebDriver
 # How long to wait for a page's listing data (the scheduled-run host is slow).
 LISTING_WAIT_SECONDS = 30
 
+# How long a visible run waits for someone to do Coles' check.
+BOT_CHECK_WAIT_SECONDS = 600
+
 # True on the page Coles' bot protection (Imperva) serves instead of the site.
 # Normal pages load Imperva scripts too, so the page data must also be missing.
 BLOCKED_SCRIPT = """
 if (document.getElementById('__NEXT_DATA__')) { return false; }
 return Boolean(document.querySelector('iframe[src*="_Incapsula_Resource"]'))
     || /pardon our interruption/i.test(document.title);
+"""
+
+# True once the site itself is back. "Not refused" isn't enough: the page is
+# briefly blank while it reloads after the check.
+SITE_LOADED_SCRIPT = """
+return document.readyState !== 'loading'
+    && Boolean(document.getElementById('__NEXT_DATA__'));
 """
 
 # The parts of the page data the scraper uses, or null when there is no listing.
@@ -84,19 +103,67 @@ class ColesWebDriver(WebDriver):
         # The listing is in the HTML itself, so neither the images nor the
         # end of the page load are needed. Both cost memory and time.
         chrome_options.page_load_strategy = "eager"
-        chrome_options.add_experimental_option(
-            "prefs", {"profile.managed_default_content_settings.images": 2}
-        )
+        if self.headless:
+            # Coles' check uses pictures, so a visible browser has to load them.
+            chrome_options.add_experimental_option(
+                "prefs", {"profile.managed_default_content_settings.images": 2}
+            )
+
+    def _is_blocked(self) -> bool:
+        return self.driver.execute_script(BLOCKED_SCRIPT) is True
 
     def _raise_if_blocked(self) -> None:
-        if self.driver.execute_script(BLOCKED_SCRIPT) is not True:
+        """Stop if Coles refused the page, unless someone does its check first."""
+        if not self._is_blocked():
             return
+        reason = "nothing more was requested"
+        if not self.headless:
+            reason = self._wait_for_bot_check()
+            if not reason:
+                return
         blocked = SiteBlockedError(
-            "Coles refused the page (Imperva bot protection), so nothing more "
-            "was requested"
+            f"Coles refused the page (Imperva bot protection): {reason}"
         )
         self._capture_failure(blocked, 0)
         raise blocked
+
+    def _wait_for_bot_check(self) -> str:
+        """Wait for a person to do the check in the browser window.
+
+        Only watches for the site to come back. Returns why it gave up, or ""
+        once the refused page has loaded.
+        """
+        refused_path = urlparse(self.driver.current_url).path
+
+        def site_is_back(driver: Any) -> bool:
+            try:
+                return (
+                    driver.execute_script(SITE_LOADED_SCRIPT) is True
+                    and urlparse(driver.current_url).path == refused_path
+                )
+            except (InvalidSessionIdException, NoSuchWindowException):
+                raise
+            except WebDriverException:
+                # The page is reloading.
+                return False
+
+        minutes = BOT_CHECK_WAIT_SECONDS / 60
+        self.logger.warning(
+            "ACTION NEEDED: Coles is asking for a bot check. Do it in the Chrome "
+            f"window and the run will carry on. Waiting up to {minutes:g} minutes"
+        )
+        started = time.monotonic()
+        try:
+            self._wait_until(site_is_back, BOT_CHECK_WAIT_SECONDS)
+        except TimeoutException:
+            return f"the bot check was not done within {minutes:g} minutes"
+        except (InvalidSessionIdException, NoSuchWindowException):
+            return "the browser window was closed before the bot check was done"
+        self.logger.log(
+            f"Bot check done after {time.monotonic() - started:.0f}s; carrying on"
+        )
+        time.sleep(random.uniform(2, 5))
+        return ""
 
     def _read_listing(self) -> dict[str, Any] | None:
         listing = self.driver.execute_script(LISTING_SCRIPT)
@@ -125,8 +192,9 @@ class ColesWebDriver(WebDriver):
         """Wait for this page's listing data and return its products."""
         time.sleep(random.uniform(1, 2))
 
-        def listing_for_this_page(_driver: Any) -> dict[str, Any] | bool:
-            self._raise_if_blocked()
+        def listing_or_refusal(_driver: Any) -> dict[str, Any] | bool:
+            if self._is_blocked():
+                return {"refused": True}
             listing = self._read_listing()
             # A slow navigation can leave the previous page in place for a
             # while; its products must not be stored as this page's.
@@ -134,7 +202,12 @@ class ColesWebDriver(WebDriver):
                 return False
             return listing
 
-        listing = self._wait_until(listing_for_this_page, LISTING_WAIT_SECONDS)
+        # A refusal is handled outside the wait, so time spent on the bot check
+        # doesn't use up the time allowed for the listing.
+        listing = self._wait_until(listing_or_refusal, LISTING_WAIT_SECONDS)
+        while "refused" in listing:
+            self._raise_if_blocked()
+            listing = self._wait_until(listing_or_refusal, LISTING_WAIT_SECONDS)
         self._note_location(listing, page_number)
         products = listing["products"]
         return products, products, 0

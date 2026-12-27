@@ -28,7 +28,7 @@ Selenium-based scraper that collects Woolworths and Coles (Australia) product an
 - Commit messages: a heading, a summary paragraph, then dot points, all following the 50/72 rule (heading 50 characters or fewer, body lines wrapped at 72). Do not add a `Co-Authored-By` line.
 - Scraping is slow (hours per large category) and the site bot-detects: don't add live scraping to routine verification.
 - Site-specific code goes in the `woolworths*`/`coles*` subclasses, not in the shared driver, category source or normaliser.
-- The Coles driver currently doesn't disguise the browser, and a refusal (`SiteBlockedError`) ends the run with exit code 3 instead of being retried. Claude chose this when building it (27 Dec 2026); the owner hasn't confirmed it.
+- The Coles driver currently doesn't disguise the browser, and a refusal (`SiteBlockedError`) ends the run with exit code 3 instead of being retried. A visible run first waits for a person to do Coles' bot check (Tim asked for this); the scraper must never do the check itself. Claude chose the rest when building it (27 Dec 2026); the owner hasn't confirmed it.
 - Branch names: `<task type>/<task description>`, e.g. `fix/incremental-save-and-run-status`. When asked to create a branch, branch off `main`.
 
 ## Known issues

@@ -4,6 +4,7 @@ test_coles_saved_pages.py."""
 import json
 
 import pytest
+from selenium.webdriver.chrome.options import Options
 
 import Code.coles as coles_module
 from Code.coles import Coles
@@ -221,3 +222,18 @@ def test_coles_runs_with_its_own_adapter_and_browser():
     # THEN: neither is the Woolworths one
     assert isinstance(adapter, Coles)
     assert driver_class is ColesWebDriver
+
+
+@pytest.mark.parametrize("headless", [True, False])
+def test_pictures_are_loaded_only_when_someone_can_see_them(headless):
+    # GIVEN: a Coles browser that is either visible or not
+    browser = object.__new__(ColesWebDriver)
+    browser.headless = headless
+    options = Options()
+
+    # WHEN: its Chrome options are chosen
+    browser._add_site_options(options)
+
+    # THEN: pictures are skipped, unless a person may need them for a bot check
+    skipped = "prefs" in options.experimental_options
+    assert skipped is headless

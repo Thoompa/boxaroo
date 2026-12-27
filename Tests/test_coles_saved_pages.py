@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from Code import web_driver
+from Code import coles_web_driver, web_driver
 from Code.category_list_service import CategoryListService
 from Code.coles import Coles
 from Code.coles_category_data_normaliser import ColesCategoryDataNormaliser
@@ -30,7 +30,10 @@ HEADER = ["Product Name", "Price", "Unit Price", "Promotion", "SKU"]
 
 
 class SavedColesSite:
-    """Serves the rebuilt category pages, refusing every page from `block_from` on."""
+    """Serves the rebuilt category pages, refusing every page from `block_from` on.
+
+    Set `block_from` to None to stop refusing, as when someone passes the check.
+    """
 
     def __init__(self, block_from: int | None = None):
         self.block_from = block_from
@@ -94,7 +97,7 @@ def scrape(coles_browser, monkeypatch, tmp_path):
     monkeypatch.setattr(web_driver.time, "sleep", lambda _: None)
 
     def run(site: SavedColesSite, **options):
-        logger = DummyLogger()
+        logger = options.pop("logger", None) or DummyLogger()
         coles_browser.logger = logger
         browse_url = f"{site.url}/browse/"
         adapter = Coles(None, logger, coles_browser, DummyProductParser())
@@ -290,6 +293,105 @@ def test_a_refusal_part_way_keeps_the_pages_already_read(scrape, serve_coles, tm
 
     # AND: the refused page is not requested again
     assert site.requested == ["/browse/bakery", "/browse/bakery?page=2"]
+
+
+class DummyPersonAtTheBrowser(DummyLogger):
+    """Someone watching a visible run, who acts when asked to do the bot check."""
+
+    def __init__(self, act):
+        super().__init__()
+        self.act = act
+        self.times_asked = 0
+
+    def warning(self, message):
+        super().warning(message)
+        if "ACTION NEEDED" in message:
+            self.times_asked += 1
+            self.act()
+
+
+@pytest.fixture
+def visible_browser(coles_browser, monkeypatch):
+    """The test browser, treated as one a person can see and use."""
+    monkeypatch.setattr(coles_browser, "headless", False)
+    return coles_browser
+
+
+@pytest.mark.parametrize("refused_page", [1, 2])
+def test_a_visible_run_carries_on_once_the_bot_check_is_done(
+    scrape, serve_coles, visible_browser, monkeypatch, refused_page
+):
+    # GIVEN: a visible run that Coles interrupts with a bot check, and someone
+    # who takes longer over it than a page is normally given to load
+    monkeypatch.setattr(coles_web_driver, "LISTING_WAIT_SECONDS", 1)
+    site = serve_coles(block_from=refused_page)
+    session = visible_browser.driver.session_id
+
+    def pass_the_check():
+        def let_in_and_reload():
+            site.block_from = None
+            visible_browser.driver.refresh()
+
+        threading.Timer(2, let_in_and_reload).start()
+
+    person = DummyPersonAtTheBrowser(pass_the_check)
+
+    # WHEN: the category is scraped and the check is done
+    summary, rows, status, logger = scrape(site, category="bakery", logger=person)
+
+    # THEN: every product is saved and the category is complete
+    assert summary.ok
+    assert len(rows) == 7
+    assert status["bakery"]["state"] == "complete"
+    assert status["bakery"]["retries"] == 0
+
+    # AND: they were asked once, in the browser that was already open
+    assert person.times_asked == 1
+    assert visible_browser.driver.session_id == session
+    assert any("Bot check done" in message for _, message in logger.records)
+
+
+def test_a_visible_run_stops_if_nobody_does_the_bot_check(
+    scrape, serve_coles, visible_browser, monkeypatch
+):
+    # GIVEN: a visible run that is refused while nobody is watching
+    monkeypatch.setattr(coles_web_driver, "BOT_CHECK_WAIT_SECONDS", 1)
+    site = serve_coles(block_from=1)
+
+    # WHEN: a category is scraped
+    summary, rows, _, logger = scrape(site, category="bakery")
+
+    # THEN: the run gives up and says why, without asking Coles again
+    assert summary.blocked
+    assert rows == []
+    assert any(
+        level == "ERROR" and "bot check was not done" in message
+        for level, message in logger.records
+    )
+    assert site.requested == ["/browse/bakery"]
+
+
+def test_closing_the_window_at_the_bot_check_ends_the_run(
+    scrape, serve_coles, visible_browser
+):
+    # GIVEN: a visible run that Coles interrupts with a bot check
+    site = serve_coles(block_from=1)
+    driver = visible_browser.driver
+    original = driver.current_window_handle
+    driver.switch_to.new_window("tab")
+    person = DummyPersonAtTheBrowser(driver.close)
+
+    # WHEN: the window is closed instead of the check being done
+    try:
+        summary, _, _, logger = scrape(site, category="bakery", logger=person)
+    finally:
+        driver.switch_to.window(original)
+
+    # THEN: the run ends as refused, and no new browser is opened to try again
+    assert summary.blocked
+    assert any("window was closed" in message for _, message in logger.records)
+    assert visible_browser.driver is driver
+    assert site.requested == ["/browse/bakery"]
 
 
 def test_the_browser_does_not_hide_that_it_is_automated(coles_browser):
