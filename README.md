@@ -95,12 +95,38 @@ To rebuild the cache from the live website (required after site structure change
 python __main__.py --list_size SHORT --refresh_category_lists
 ```
 
+## Coles
+
+Add `--supermarket coles` to any command (the default is Woolworths):
+
+```bash
+python __main__.py --supermarket coles --category bakery --headless
+```
+
+> **Status (27 Dec 2026): Coles refuses the scraper's browser.** Its bot protection (Imperva) blocked headless Chrome on the first request, so no live scrape has worked yet. Everything after that point is tested against saved Coles pages only.
+
+- **It doesn't disguise itself.** Unlike the Woolworths driver, the Coles driver doesn't use `selenium-stealth` or hide that the browser is automated. It keeps the random pauses and follows the site's Next link from page to page.
+- **It stops when refused.** One refused page ends the run: no retries, no further categories. Rows already read are kept, a failure capture is saved, and the exit code is 3 (1 means a partial or failed run).
+- **It reads the data in the page.** Each category page embeds its products as JSON, so a page is one script call instead of several per tile. Images aren't loaded. Both are to suit a Raspberry Pi.
+- **Categories.** The category list and its sizes come from a single page, cached in `Data/category_lists/coles-category-lists.json`. Tobacco and seasonal groupings such as "Bonus Credit Products" are left out. Some departments look like cross-cutting ranges (Lunchbox, Big Pack Value), so expect the same SKU in more than one file.
+- **Location.** Prices depend on it. `Config/coles.example.json` has an empty `postcode`, which means the site's default (Melbourne 3000 when this was written); each run logs the store it got prices for. Choosing a location isn't built yet, so a postcode in `Config/coles.json` stops the run with an error instead of recording prices for the wrong place.
+
+### Running both supermarkets on one host
+
+`Scripts/run_long_categories.sh [woolworths|coles]` runs each category in its own process (Woolworths when no name is given). Batches can overlap: categories take turns through a lock (`flock`), so only one browser is open at a time. The script needs the category cache, so build it once first:
+
+```bash
+python __main__.py --supermarket coles --list_size TESTING --refresh_category_lists --headless
+```
+
+`Deploy/boxaroo-coles-categories.example.*` has systemd units for Saturday 8am. Don't enable the timer until that command works on the host.
+
 ## Output
 
-- Data files are saved into `Data/<YYYY-MM-DD>/woolworths-<YYYY-MM-DD>-<category>.csv` when run with `--category`, otherwise `...-<size>.csv`. Re-running on the same day appends to the same file
+- Data files are saved into `Data/<YYYY-MM-DD>/<supermarket>-<YYYY-MM-DD>-<category>.csv` when run with `--category`, otherwise `...-<size>.csv`. Re-running on the same day appends to the same file
 - Each CSV has a `<csv name>.status.json` beside it recording, per category, whether it finished `complete`, `partial` or `failed`, with rows written, pages read, the expected total and any error
 - On a browser failure, a screenshot, the page HTML and diagnostics are saved to `Logs/failure-captures/<YYYY-MM-DD>/`
-- CSV columns: `Product Name, Price, Unit Price, Promotion, SKU`. SKU is the Woolworths stockcode, a stable product id. CSVs from before it was added have no SKU column
+- CSV columns: `Product Name, Price, Unit Price, Promotion, SKU`. SKU is the Woolworths stockcode or Coles product id, a stable id within that supermarket. CSVs from before it was added have no SKU column
 - Logs are saved into `Logs/Log-<YYYY-MM-DD>.txt`
 
 ## Features
@@ -146,6 +172,7 @@ python -m pip install -r requirements.txt
 ### Test Files
 - `Tests/test_woolworths.py` - Woolworths scraper unit tests
 - `Tests/test_web_driver.py` - Web driver tests
+- `Tests/test_coles_saved_pages.py` - scrapes saved Coles pages (`Tests/fixtures/coles/`) from a local web server in headless Chrome, including being refused
 - `Tests/test_dom_contract.py` - runs the scraper's selectors in headless Chrome against saved Woolworths markup in `Tests/fixtures/dom/` (skipped if Chrome is unavailable). When the site changes, refresh the fixtures with `python Scripts/capture_dom_fixtures.py` and review the diff
 - Live-site tests are marked `live` and skipped by default; run them with `python -m pytest -m live`
 
