@@ -1,4 +1,4 @@
-"""Runs the Coles scraper in headless Chrome against saved Coles pages.
+"""Runs the Coles scraper in headless Chrome against rebuilt Coles pages.
 
 A local web server stands in for coles.com.au, so page navigation, reading and
 storage are the real thing without a request to the live site. Skipped when
@@ -30,7 +30,7 @@ HEADER = ["Product Name", "Price", "Unit Price", "Promotion", "SKU"]
 
 
 class SavedColesSite:
-    """Serves saved category pages, refusing every page from `block_from` on."""
+    """Serves the rebuilt category pages, refusing every page from `block_from` on."""
 
     def __init__(self, block_from: int | None = None):
         self.block_from = block_from

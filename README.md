@@ -103,7 +103,7 @@ Add `--supermarket coles` to any command (the default is Woolworths):
 python __main__.py --supermarket coles --category bakery --headless
 ```
 
-> **Status (27 Dec 2026): Coles refuses the scraper's browser.** Its bot protection (Imperva) blocked headless Chrome on the first request, so no live scrape has worked yet. Everything after that point is tested against saved Coles pages only.
+> **Status (27 Dec 2026): Coles refuses the scraper's browser.** Its bot protection (Imperva) blocked headless Chrome on the first request, so no live scrape has worked yet. Everything after that point is tested against pages rebuilt from real Coles data. The scripts that read a page were also checked on real Coles pages in an ordinary browser.
 
 - **It doesn't disguise itself.** Unlike the Woolworths driver, the Coles driver doesn't use `selenium-stealth` or hide that the browser is automated. It keeps the random pauses and follows the site's Next link from page to page.
 - **It stops when refused.** One refused page ends the run: no retries, no further categories. Rows already read are kept, a failure capture is saved, and the exit code is 3 (1 means a partial or failed run).
@@ -172,7 +172,7 @@ python -m pip install -r requirements.txt
 ### Test Files
 - `Tests/test_woolworths.py` - Woolworths scraper unit tests
 - `Tests/test_web_driver.py` - Web driver tests
-- `Tests/test_coles_saved_pages.py` - scrapes saved Coles pages (`Tests/fixtures/coles/`) from a local web server in headless Chrome, including being refused
+- `Tests/test_coles_saved_pages.py` - scrapes pages rebuilt from real Coles data (`Tests/fixtures/coles/`) from a local web server in headless Chrome, including being refused
 - `Tests/test_dom_contract.py` - runs the scraper's selectors in headless Chrome against saved Woolworths markup in `Tests/fixtures/dom/` (skipped if Chrome is unavailable). When the site changes, refresh the fixtures with `python Scripts/capture_dom_fixtures.py` and review the diff
 - Live-site tests are marked `live` and skipped by default; run them with `python -m pytest -m live`
 

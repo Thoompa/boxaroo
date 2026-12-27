@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--list_size",
         choices=["TESTING", "SHORT", "MEDIUM", "LONG", "FULL"],
         default="FULL",
-        help=build_list_size_help(),
+        help=build_list_size_help() + " Figures are for Woolworths.",
     )
     parser.add_argument(
         "--category",

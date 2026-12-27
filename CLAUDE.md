@@ -5,7 +5,7 @@ Selenium-based scraper that collects Woolworths and Coles (Australia) product an
 ## Layout
 
 - `Code/` — scraper. `cli.py`/`main.py` entry, `scrape_coordinator.py` orchestrates runs, `web_driver.py` (shared Selenium start-up, retries, pagination, dialog closing), `category_source.py` and `category_data_normaliser.py` (shared category cache policy, and per-page save, dedupe and outcome), `woolworths*.py` and `coles*.py` (one subclass each of the driver, category source and normaliser, plus the adapter), `woolworths_product_tiles.py` (tile selectors for both Woolworths tile layouts), `product_parser.py` (Woolworths tile text), `file_handler.py`, `logger.py`, `diagnostics.py`/`failure_capture.py` (`Page stats:` lines and failure captures in `Logs/failure-captures/`).
-- `Tests/` — pytest suite; shared test doubles live in `Tests/test_helpers.py`. `test_coles_saved_pages.py` scrapes saved Coles pages from a local web server in headless Chrome. `test_dom_contract.py` runs the scraper's selectors in headless Chrome against saved Woolworths markup in `Tests/fixtures/dom/` (skipped if Chrome is unavailable); refresh those fixtures with `Scripts/capture_dom_fixtures.py` when the site's markup changes.
+- `Tests/` — pytest suite; shared test doubles live in `Tests/test_helpers.py`. `test_coles_saved_pages.py` scrapes pages rebuilt from real Coles data, from a local web server in headless Chrome. `test_dom_contract.py` runs the scraper's selectors in headless Chrome against saved Woolworths markup in `Tests/fixtures/dom/` (skipped if Chrome is unavailable); refresh those fixtures with `Scripts/capture_dom_fixtures.py` when the site's markup changes.
 - `Scripts/run_long_categories.sh [woolworths|coles]` — runs each category as its own headless process, one browser at a time across both supermarkets (how scheduled runs work); `Deploy/` has example systemd units.
 - `Config/performance.example.json` — per-device ETA tuning (`Config/performance.json` is git-ignored). `Config/coles.example.json` — Coles postcode, empty for the site's default location (`Config/coles.json` is git-ignored).
 - `Data/` (CSV output, category list cache) and `Logs/` are git-ignored. `Logs/odyssey/` and `Data/odyssey/` hold logs and data copied from the scheduled-run host (Odyssey).
@@ -28,7 +28,7 @@ Selenium-based scraper that collects Woolworths and Coles (Australia) product an
 - Commit messages: a heading, a summary paragraph, then dot points, all following the 50/72 rule (heading 50 characters or fewer, body lines wrapped at 72). Do not add a `Co-Authored-By` line.
 - Scraping is slow (hours per large category) and the site bot-detects: don't add live scraping to routine verification.
 - Site-specific code goes in the `woolworths*`/`coles*` subclasses, not in the shared driver, category source or normaliser.
-- The Coles driver must not disguise the browser or retry when refused: `SiteBlockedError` ends the run (exit code 3).
+- The Coles driver currently doesn't disguise the browser, and a refusal (`SiteBlockedError`) ends the run with exit code 3 instead of being retried. Claude chose this when building it (27 Dec 2026); the owner hasn't confirmed it.
 - Branch names: `<task type>/<task description>`, e.g. `fix/incremental-save-and-run-status`. When asked to create a branch, branch off `main`.
 
 ## Known issues

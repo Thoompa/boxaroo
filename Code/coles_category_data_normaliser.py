@@ -17,7 +17,8 @@ class ColesCategoryDataNormaliser(CategoryDataNormaliser):
     GAP_WARNING_THRESHOLD = 0.1
 
     def _row_key(self, row: Sequence[str]) -> tuple[str, ...]:
-        # An advertised product is listed again in its normal place
+        # Advertised products count towards the category's total, but one can
+        # also be listed again on another page
         sku = row[-1]
         return (sku,) if sku else tuple(row)
 
