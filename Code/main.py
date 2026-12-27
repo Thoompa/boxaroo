@@ -26,6 +26,10 @@ from Code.supermarket_factory import (
     web_driver_class_for,
 )
 
+# Exit code when the site refused us, as opposed to 1 for a partial or failed
+# run, so a batch can stop instead of trying the next category.
+EXIT_BLOCKED = 3
+
 
 def _build_output_file_name(
     supermarket_name: str,
@@ -237,6 +241,9 @@ def main(
             scrape_succeeded,
             lifecycle_started,
         )
+
+    if summary is not None and summary.blocked:
+        raise SystemExit(EXIT_BLOCKED)
 
     # Surface partial or failed categories to the caller (systemd, shell
     # scripts) instead of exiting 0 after a run that lost data.

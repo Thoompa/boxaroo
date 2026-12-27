@@ -17,7 +17,7 @@ def _build_supermarket_help() -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Boxaroo Woolworths scraper. Scrape product data for selected category list sizes and write results to CSV."
+        description="Boxaroo supermarket scraper. Scrape product data for selected category list sizes and write results to CSV."
     )
     parser.add_argument(
         "--list_size",

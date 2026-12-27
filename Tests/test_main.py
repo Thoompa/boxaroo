@@ -1,7 +1,7 @@
 import pytest
 from datetime import date
-from Code.contracts import CategoryStatus, ListSize, Supermarket
-from Code.main import main
+from Code.contracts import CategoryStatus, ListSize, SiteBlockedError, Supermarket
+from Code.main import EXIT_BLOCKED, main
 from Code.logger import LoggingLevel
 from Tests.test_helpers import (
     DummyLogger,
@@ -700,3 +700,28 @@ def test_main_exits_non_zero_when_a_category_was_only_partly_scraped(monkeypatch
     assert exit_info.value.code == 1
     assert file_handler.saved == [[["A", "$1", "$1 / 1EA", ""]]]
     assert web_driver.called.count(("quit",)) == 1
+
+
+def test_main_exits_with_its_own_code_when_the_site_refuses_us(monkeypatch):
+    # GIVEN: a supermarket that refuses the scraper
+    supermarket = DummySupermarket(
+        categories=["bakery"], get_category_data_error=SiteBlockedError("refused")
+    )
+    monkeypatch.setattr(
+        "Code.main.supermarket_factory", lambda *args, **kwargs: supermarket
+    )
+    web_driver = DummyWebDriver()
+
+    # WHEN: a run is started
+    with pytest.raises(SystemExit) as exit_info:
+        main(
+            supermarket=Supermarket.COLES,
+            file_handler=DummyFileHandler(),
+            logger=DummyLogger(),
+            web_driver=web_driver,
+        )
+
+    # THEN: a batch can tell the refusal from an ordinary failure, and the
+    # browser is closed
+    assert exit_info.value.code == EXIT_BLOCKED
+    assert ("quit",) in web_driver.called

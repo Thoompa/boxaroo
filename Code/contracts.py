@@ -14,6 +14,7 @@ from typing import (
 
 class Supermarket(Enum):
     WOOLWORTHS = "woolworths"
+    COLES = "coles"
 
 
 class ListSize(Enum):

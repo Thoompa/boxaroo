@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from Code.coles import Coles
+from Code.coles_web_driver import ColesWebDriver
 from Code.contracts import (
     ISuperMarket,
     IWebDriver,
@@ -41,10 +43,12 @@ def resolve_supermarket(supermarket: str | Supermarket | None) -> Supermarket:
 
 SUPERMARKET_REGISTRY = {
     Supermarket.WOOLWORTHS: Woolworths,
+    Supermarket.COLES: Coles,
 }
 
 WEB_DRIVER_REGISTRY: dict[Supermarket, type[WebDriver]] = {
     Supermarket.WOOLWORTHS: WoolworthsWebDriver,
+    Supermarket.COLES: ColesWebDriver,
 }
 
 
