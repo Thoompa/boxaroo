@@ -11,7 +11,8 @@ def _build_supermarket_help() -> str:
     supported_supermarkets = ", ".join(market.value for market in Supermarket)
     return (
         "Supermarket adapter key to run "
-        f"(supported supermarkets: {supported_supermarkets})."
+        f"(supported supermarkets: {supported_supermarkets}). "
+        "The --list_size figures are for Woolworths."
     )
 
 
@@ -23,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--list_size",
         choices=["TESTING", "SHORT", "MEDIUM", "LONG", "FULL"],
         default="FULL",
-        help=build_list_size_help() + " Figures are for Woolworths.",
+        help=build_list_size_help(),
     )
     parser.add_argument(
         "--category",
