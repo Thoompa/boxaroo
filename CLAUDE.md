@@ -1,6 +1,6 @@
 # Boxaroo
 
-Selenium-based scraper that collects Woolworths and Coles (Australia) product and price data, one category at a time, into dated CSV files. Coles currently refuses the browser (see `README.md`), so only Woolworths produces live data. A Vue 3 front-end in `BoxarooApp/` is for viewing the data. The goal is a reliable, repeatable record of supermarket prices over time, so completeness and trustworthy run reporting matter more than raw speed.
+Selenium-based scraper that collects Woolworths and Coles (Australia) product and price data, one category at a time, into dated CSV files. Coles refuses unattended runs and only works when a person does its bot check in a visible browser (see `README.md`), so only Woolworths produces scheduled data. A Vue 3 front-end in `BoxarooApp/` is for viewing the data. The goal is a reliable, repeatable record of supermarket prices over time, so completeness and trustworthy run reporting matter more than raw speed.
 
 ## Layout
 
