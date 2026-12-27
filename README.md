@@ -103,7 +103,7 @@ Add `--supermarket coles` to any command (the default is Woolworths):
 python __main__.py --supermarket coles --category bakery --headless
 ```
 
-> **Status (27 Dec 2026): Coles only works with someone at the browser.** Its bot protection (Imperva) blocked headless Chrome on the first request, so unattended runs don't work. A visible run was shown a CAPTCHA on its second page; once a person did it, the run finished and saved all 78 products in `big-pack-value` (2 pages). Longer categories haven't been tried.
+> **Status (27 Dec 2026): Coles only works with someone at the browser.** Its bot protection (Imperva) blocked headless Chrome on the first request, so unattended runs don't work. A visible run was shown a CAPTCHA on its second page; once a person did it, the run finished. That worked for `big-pack-value` (78 products, 2 pages) and `bakery` (588 products, 13 pages), each complete after one check. The biggest departments haven't been tried.
 
 - **It doesn't disguise itself.** Unlike the Woolworths driver, the Coles driver doesn't use `selenium-stealth` or hide that the browser is automated. It keeps the random pauses and follows the site's Next link from page to page.
 - **A visible run lets you do the bot check.** Without `--headless`, a refused page pauses the run with an `ACTION NEEDED` message. Do the check in the Chrome window and the run carries on in the same browser. It gives up after 10 minutes, or if you close the window. The scraper only waits; it never touches the check, and nothing is remembered for the next run. Coles may ask again during a run, and then it pauses again.
