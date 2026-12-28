@@ -6,15 +6,12 @@ retries behave. The functions take the Selenium driver as an argument so they
 can be tested with doubles. Failure captures live in `Code/failure_capture.py`.
 """
 
-import json
 import shutil
 import sys
 from collections.abc import Callable, Iterable
 from typing import Any
 
 import psutil
-
-from Code.product_tiles import PRODUCT_TILE_SELECTOR
 
 SHM_PATH = "/dev/shm"
 
@@ -47,18 +44,19 @@ SYSTEM_STAT_KEYS = ("sys_mem_avail_mb", "swap_used_mb", "shm_used_mb")
 _MB = 1024 * 1024
 
 # One cheap call per page: DOM size and the JS heap (performance.memory is a
-# non-standard Chrome-only API, so each value may be null).
+# non-standard Chrome-only API, so each value may be null). The argument is the
+# site's product tile selector; without one the tiles are not counted.
 PAGE_PROBE_SCRIPT = """
 var mem = performance.memory || {};
 function val(v) { return typeof v === 'number' ? v : null; }
 return {
-    tiles_dom: document.querySelectorAll(TILE_SELECTOR).length,
+    tiles_dom: arguments[0] ? document.querySelectorAll(arguments[0]).length : null,
     dom_nodes: document.getElementsByTagName('*').length,
     js_heap_used: val(mem.usedJSHeapSize),
     js_heap_total: val(mem.totalJSHeapSize),
     js_heap_limit: val(mem.jsHeapSizeLimit)
 };
-""".replace("TILE_SELECTOR", json.dumps(PRODUCT_TILE_SELECTOR))
+"""
 
 DRIVER_INFO_SCRIPT = "return navigator.userAgent;"
 
@@ -182,6 +180,7 @@ def collect_stats(
     shm_path: str = SHM_PATH,
     platform_name: str | None = None,
     probe_driver: bool = True,
+    tile_selector: str = "",
 ) -> dict[str, Any]:
     """Gather every PAGE_STAT_KEYS value that can be had; the rest are None.
 
@@ -202,7 +201,7 @@ def collect_stats(
     probe = None
     if probe_driver:
         try:
-            probe = driver.execute_script(PAGE_PROBE_SCRIPT)
+            probe = driver.execute_script(PAGE_PROBE_SCRIPT, tile_selector)
         except Exception as probe_exc:
             stats["driver_unresponsive"] = is_unresponsive(probe_exc)
     if isinstance(probe, dict):

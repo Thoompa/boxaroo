@@ -1,4 +1,4 @@
-from Code.contracts import CategoryStatus, ListSize
+from Code.contracts import CategoryStatus, ListSize, SiteBlockedError
 from Code.scrape_coordinator import ScrapeCoordinator
 from Tests.test_helpers import (
     DummyFileHandler,
@@ -570,3 +570,44 @@ def test_coordinator_run_survives_a_status_write_error():
         level == "ERROR" and "Could not write status" in msg
         for level, msg in logger.records
     )
+
+
+# ============================================================
+# Refused by the site
+# ============================================================
+
+
+def test_a_refusal_ends_the_run_without_trying_other_categories():
+    # GIVEN: a supermarket that refuses the scraper
+    logger = DummyLogger()
+    file_handler = DummyFileHandler()
+    supermarket = DummySupermarket(
+        categories=["deli", "bakery", "pantry"],
+        get_category_data_error=SiteBlockedError("refused"),
+    )
+
+    # WHEN: three categories are scraped
+    summary = ScrapeCoordinator(supermarket, logger, file_handler).run()
+
+    # THEN: only the first is attempted, and the run is not reported as a success
+    assert supermarket.get_category_data_calls == ["deli"]
+    assert summary.blocked
+    assert not summary.ok
+    assert file_handler.statuses["deli"]["state"] == "failed"
+    assert any(
+        level == "ERROR" and "2 categories not attempted" in message
+        for level, message in logger.records
+    )
+
+
+def test_a_refusal_while_finding_categories_ends_the_run():
+    # GIVEN: a supermarket that refuses even the category list
+    supermarket = DummySupermarket(get_categories_error=SiteBlockedError("refused"))
+
+    # WHEN: a run is started
+    summary = ScrapeCoordinator(supermarket, DummyLogger(), DummyFileHandler()).run()
+
+    # THEN: nothing is scraped and the run is reported as blocked
+    assert supermarket.get_category_data_calls == []
+    assert summary.blocked
+    assert not summary.ok

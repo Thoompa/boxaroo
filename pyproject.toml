@@ -19,7 +19,7 @@ requires = ["setuptools>=65.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["Code"]
+packages = ["Code", "Code.coles", "Code.woolworths"]
 py-modules = ["__main__"]
 
 [tool.pytest.ini_options]

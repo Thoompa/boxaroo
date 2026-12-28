@@ -1,4 +1,5 @@
 import time
+from abc import ABC, abstractmethod
 from collections.abc import Callable
 
 from Code.contracts import (
@@ -6,14 +7,22 @@ from Code.contracts import (
     CategoryListCache,
     ICategoryListService,
     ListSize,
+    SiteBlockedError,
     WebsiteCategory,
 )
 from Code.logger import ILogger
 from Code.web_driver import IWebDriver
 
 
-class WoolworthsCategorySource:
-    """Handles Woolworths category discovery and cache refresh policy."""
+class CategorySource(ABC):
+    """Chooses the categories for a run, keeping the cached category lists fresh.
+
+    The cache policy is shared; a subclass knows how to find the categories on
+    its site (`_get_supermarket_categories`) and may have a cheaper way to count
+    a category's products than opening its page.
+    """
+
+    supermarket_name = ""
 
     def __init__(
         self,
@@ -126,6 +135,9 @@ class WoolworthsCategorySource:
                 available_categories,
             )
 
+        except SiteBlockedError:
+            # The cache would only send us to more pages the site will refuse.
+            raise
         except Exception as e:
             # Recovery path: log discovery/refresh failure and use cached lists if available.
             msg = getattr(e, "msg", None) or str(e) or repr(e)
@@ -167,7 +179,7 @@ class WoolworthsCategorySource:
             return [available_lookup[normalized_requested]]
 
         self.logger.error(
-            f"Category '{requested_category}' was not found in available Woolworths categories"
+            f"Category '{requested_category}' was not found in available {self.supermarket_name} categories"
         )
         raise SystemExit(1)
 
@@ -180,8 +192,7 @@ class WoolworthsCategorySource:
         self, selected_categories: list[str]
     ) -> bool:
         for name in selected_categories:
-            self.web_driver.get_page(self.browse_url + name)
-            count = self.web_driver.get_category_total_items()
+            count = self._count_category_products(name)
             if not isinstance(count, int) or count <= 0:
                 self.logger.log(
                     f"Refreshing category lists because '{name}' has no products"
@@ -189,100 +200,14 @@ class WoolworthsCategorySource:
                 return False
         return True
 
+    @abstractmethod
     def _get_supermarket_categories(self) -> list[WebsiteCategory]:
-        self.web_driver.get_page(self.base_url)
+        """Return the categories the site currently lists, or [] if none are found."""
 
-        open_menu_script = """
-        try {
-            function normText(el) {
-                return ((el && (el.innerText || el.textContent || el.getAttribute('aria-label'))) || '')
-                    .toLowerCase()
-                    .trim();
-            }
-
-            var controls = Array.from(document.querySelectorAll('button, a, [role="button"], [aria-label]'));
-            var browseControl = controls.find(function (el) {
-                var t = normText(el);
-                return t === 'browse products' || t.indexOf('browse products') !== -1;
-            });
-
-            if (browseControl && typeof browseControl.click === 'function') {
-                browseControl.click();
-                return true;
-            }
-
-            return false;
-        } catch (e) {
-            return false;
-        }
-        """
-
-        extract_menu_categories_script = """
-        try {
-            // Try the known menu link selectors in order (most recent markup first)
-            // and use the first one that matches, so older markup keeps working.
-            var selectors = [
-                'a[href^="/shop/browse/"]',
-                'a.item[href^="/shop/browse/"]',
-                'a.item.ng-star-inserted[href^="/shop/browse/"]'
-            ];
-            var links = [];
-            for (var s = 0; s < selectors.length; s++) {
-                links = document.querySelectorAll(selectors[s]);
-                if (links.length > 0) {
-                    break;
-                }
-            }
-            var seen = {};
-            var categories = [];
-            for (var i = 0; i < links.length; i++) {
-                var href = links[i].getAttribute('href') || '';
-                if (!href) {
-                    continue;
-                }
-
-                var path = href.split('?')[0].split('#')[0];
-                if (path.endsWith('/')) {
-                    path = path.slice(0, -1);
-                }
-
-                var name = path.split('/').pop();
-                if (!name || seen[name]) {
-                    continue;
-                }
-
-                seen[name] = true;
-                categories.push({ name: name, href: href });
-            }
-            return categories;
-        } catch (e) {
-            return [];
-        }
-        """
-
-        self.web_driver.execute_script(open_menu_script)
-
-        categories = []
-        for _ in range(6):
-            categories = self.web_driver.execute_script(extract_menu_categories_script)
-            if isinstance(categories, list) and len(categories) > 0:
-                break
-            time.sleep(0.5)
-
-        if not isinstance(categories, list):
-            return []
-
-        clean: list[WebsiteCategory] = []
-        for item in categories:
-            if not isinstance(item, dict):
-                continue
-            name = item.get("name")
-            href = item.get("href")
-            if isinstance(name, str) and name.strip() and isinstance(href, str):
-                if href.startswith("/"):
-                    href = self.base_url.rstrip("/") + href
-                clean.append({"name": name.strip(), "href": href})
-        return clean
+    def _count_category_products(self, name: str) -> int | None:
+        """Return how many products a category holds, by opening its page."""
+        self.web_driver.get_page(self.browse_url + name)
+        return self.web_driver.get_category_total_items()
 
     def _refresh_category_lists_from_site(
         self, categories: list[WebsiteCategory] | None = None
@@ -313,9 +238,7 @@ class WoolworthsCategorySource:
             if not name:
                 continue
 
-            category_url = self.browse_url + name
-            self.web_driver.get_page(category_url)
-            count = self.web_driver.get_category_total_items()
+            count = self._count_category_products(name)
             count = count if isinstance(count, int) and count >= 0 else 0
             if count > 0:
                 category_counts.append({"name": name, "count": count})

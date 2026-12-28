@@ -10,8 +10,8 @@ import math
 import pytest
 
 from Code.contracts import ListSize
-from Code.product_parser import ProductParser
-from Code.woolworths import Woolworths
+from Code.woolworths.product_parser import ProductParser
+from Code.woolworths.adapter import Woolworths
 from Tests.test_helpers import DummyFileHandler
 
 # Categories that have existed for years; the list itself drifts (promo pages come and go).

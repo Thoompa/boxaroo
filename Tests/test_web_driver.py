@@ -1,6 +1,6 @@
 import pytest
 from selenium.common.exceptions import TimeoutException, WebDriverException
-from Code.web_driver import WebDriver
+from Code.woolworths.web_driver import WoolworthsWebDriver
 import Code.web_driver as web_driver_module
 from Tests.test_helpers import (
     DummyCloseButton,
@@ -31,7 +31,7 @@ def test_resolve_driver_binaries_prefers_env_paths(monkeypatch):
     monkeypatch.setattr(web_driver_module.shutil, "which", lambda name: None)
 
     # WHEN: driver binaries are resolved
-    browser_binary, chromedriver_binary = WebDriver._resolve_driver_binaries()
+    browser_binary, chromedriver_binary = WoolworthsWebDriver._resolve_driver_binaries()
 
     # THEN: environment values are used for both binaries
     assert browser_binary == "/opt/browser/chrome"
@@ -57,7 +57,7 @@ def test_resolve_driver_binaries_falls_back_to_path_search(monkeypatch):
     monkeypatch.setattr(web_driver_module.shutil, "which", resolve_from_path)
 
     # WHEN: driver binaries are resolved
-    browser_binary, chromedriver_binary = WebDriver._resolve_driver_binaries()
+    browser_binary, chromedriver_binary = WoolworthsWebDriver._resolve_driver_binaries()
 
     # THEN: resolved PATH binaries are returned
     assert browser_binary == "/usr/bin/google-chrome"
@@ -74,7 +74,7 @@ def test_resolve_driver_binaries_raises_with_linux_setup_guidance(monkeypatch):
     # WHEN: driver binary resolution is attempted
     # THEN: a setup error is raised with install guidance and override hints
     with pytest.raises(RuntimeError) as exc_info:
-        WebDriver._resolve_driver_binaries()
+        WoolworthsWebDriver._resolve_driver_binaries()
 
     message = str(exc_info.value)
     assert "sudo apt install chromium chromium-driver" in message
@@ -230,7 +230,7 @@ def test_get_products_page_stats_aggregation(monkeypatch):
     driver.driver = DummySeleniumSession(mark_incomplete_a=True)
 
     # WHEN: the products are retrieved
-    res = WebDriver.get_products(driver, driver.driver.get_products_callback)
+    res = WoolworthsWebDriver.get_products(driver, driver.driver.get_products_callback)
 
     # THEN: the scrape summary correctly reports the page number, total scraped, and incomplete count
     assert isinstance(res, dict)
@@ -248,7 +248,7 @@ def test_get_products_advances_using_next_href(monkeypatch):
     driver.driver = DummySeleniumSession()
 
     # WHEN: the products are retrieved across both pages
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -272,7 +272,7 @@ def test_advance_to_next_page_uses_click_when_href_is_empty(monkeypatch):
     )
 
     # WHEN: the next page is advanced
-    result = WebDriver._advance_to_next_page(driver)
+    result = WoolworthsWebDriver._advance_to_next_page(driver)
 
     # THEN: click-based navigation succeeds and True is returned
     assert result is True
@@ -290,7 +290,7 @@ def test_advance_to_next_page_prefers_rel_next_selector(monkeypatch):
     )
 
     # WHEN: the next page is advanced
-    result = WebDriver._advance_to_next_page(driver)
+    result = WoolworthsWebDriver._advance_to_next_page(driver)
 
     # THEN: href-based navigation succeeds without the legacy class selector
     assert result is True
@@ -305,7 +305,7 @@ def test_get_next_page_url_uses_legacy_selector_as_fallback():
     )
 
     # WHEN: the next page URL is retrieved
-    result = WebDriver._get_next_page_url(driver)
+    result = WoolworthsWebDriver._get_next_page_url(driver)
 
     # THEN: the legacy selector still resolves the next page href
     assert result == "page-2"
@@ -320,7 +320,7 @@ def test_advance_to_next_page_returns_false_when_button_is_hidden(monkeypatch):
     driver.driver = DummySeleniumSession(next_button_displayed=False)
 
     # WHEN: the next page is advanced
-    result = WebDriver._advance_to_next_page(driver)
+    result = WoolworthsWebDriver._advance_to_next_page(driver)
 
     # THEN: False is returned and no navigation occurs
     assert result is False
@@ -335,7 +335,7 @@ def test_advance_to_next_page_returns_false_when_button_is_missing(monkeypatch):
     driver.driver = DummySeleniumSession(next_button_missing=True)
 
     # WHEN: the next page is advanced
-    result = WebDriver._advance_to_next_page(driver)
+    result = WoolworthsWebDriver._advance_to_next_page(driver)
 
     # THEN: False is returned and no navigation occurs
     assert result is False
@@ -355,7 +355,7 @@ def test_get_products_payload_always_contains_required_keys(monkeypatch):
     driver.driver = DummySeleniumSession()
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -378,7 +378,7 @@ def test_get_products_page_stats_track_incomplete_count(monkeypatch):
     driver.driver = DummySeleniumSession()
 
     # WHEN: products are retrieved across two pages
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -406,7 +406,7 @@ def test_get_products_callback_receives_text_and_url_payloads(monkeypatch):
         return {"products": [tile["text"] for tile in tiles], "incomplete_items": []}
 
     # WHEN: the products are retrieved
-    WebDriver.get_products(driver, callback)
+    WoolworthsWebDriver.get_products(driver, callback)
 
     # THEN: the callback received a text and URLs payload for every product
     assert [payload["text"] for payload in seen_payloads] == ["A", "B", "C", "D"]
@@ -427,7 +427,7 @@ def test_get_products_leaves_out_carousel_tiles(monkeypatch):
         return {"products": seen_texts[-len(tiles) :], "incomplete_items": []}
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, callback)
+    result = WoolworthsWebDriver.get_products(driver, callback)
 
     # THEN: only the grid tiles reach the callback and are counted as page tiles
     assert seen_texts == ["A", "B", "C", "D"]
@@ -451,7 +451,7 @@ def test_get_products_falls_back_to_all_tiles_without_a_product_grid(monkeypatch
         return {"products": [], "incomplete_items": []}
 
     # WHEN: the products are retrieved
-    WebDriver.get_products(driver, callback)
+    WoolworthsWebDriver.get_products(driver, callback)
 
     # THEN: every tile is still collected and each page warns about the missing grid
     assert seen_texts == ["A", "B", "POPULAR 1", "C", "D", "POPULAR 1"]
@@ -473,7 +473,7 @@ def test_get_products_supports_list_return_from_callback(monkeypatch):
     driver.driver = DummySeleniumSession()
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: [tile["text"] for tile in elements],
     )
@@ -493,7 +493,7 @@ def test_get_products_without_callback_returns_empty_products(monkeypatch):
     driver.driver = DummySeleniumSession()
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver)
+    result = WoolworthsWebDriver.get_products(driver)
 
     # THEN: products and incomplete_items are empty; page_stats still records tile counts
     assert result["products"] == []
@@ -528,7 +528,7 @@ def test_get_products_reloads_page_on_per_element_timeout(monkeypatch):
     driver._extract_text_from_product_element = patched_extract
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda texts, *, page_number: {
             "products": [tile["text"] for tile in texts],
@@ -569,7 +569,7 @@ def test_get_products_records_failure_without_reload_on_generic_error(monkeypatc
     driver._extract_text_from_product_element = patched_extract
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda texts, *, page_number: {
             "products": [tile["text"] for tile in texts],
@@ -599,7 +599,7 @@ def test_get_products_does_not_mask_callback_typeerror(monkeypatch):
     # WHEN: products are retrieved with the callback
     # THEN: the internal callback TypeError is propagated as-is
     with pytest.raises(TypeError, match="internal callback type error"):
-        WebDriver.get_products(driver, callback_with_page_context)
+        WoolworthsWebDriver.get_products(driver, callback_with_page_context)
 
 
 # ============================================================
@@ -629,7 +629,7 @@ def test_get_products_triggers_driver_reset_after_threshold(monkeypatch):
     driver._create_fresh_driver = factory
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -673,7 +673,7 @@ def test_get_products_does_not_reset_when_category_finishes_before_threshold(
     driver._create_fresh_driver = factory
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -712,7 +712,7 @@ def test_get_products_retries_driver_creation_before_succeeding(monkeypatch):
     driver._create_fresh_driver = factory
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -748,7 +748,7 @@ def test_get_products_preserves_page_stats_across_resets(monkeypatch):
     )
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -783,7 +783,7 @@ def test_get_products_logs_category_summary_after_reset_run(monkeypatch):
     )
 
     # WHEN: the products are retrieved
-    WebDriver.get_products(
+    WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -821,7 +821,7 @@ def test_get_products_does_not_reset_when_hard_reset_is_disabled(monkeypatch):
     driver._create_fresh_driver = factory
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -853,7 +853,7 @@ def test_reset_driver_for_next_page_raises_after_max_attempts(monkeypatch):
     # WHEN: the driver is reset for the next page
     # THEN: the final failure is raised after max attempts
     with pytest.raises(RuntimeError, match="driver creation failed"):
-        WebDriver._reset_driver_for_next_page(driver, "page-2")
+        WoolworthsWebDriver._reset_driver_for_next_page(driver, "page-2")
 
     assert factory.calls == 3
     assert any(
@@ -889,7 +889,7 @@ def test_reset_driver_for_next_page_logs_quit_failure_and_continues(monkeypatch)
     driver._create_fresh_driver = factory
 
     # WHEN: the driver is reset for the next page
-    WebDriver._reset_driver_for_next_page(driver, "page-2")
+    WoolworthsWebDriver._reset_driver_for_next_page(driver, "page-2")
 
     # THEN: quit failure is logged and reset still completes
     assert factory.calls == 1
@@ -928,7 +928,7 @@ def test_get_products_skips_reset_when_no_next_page_button(monkeypatch):
     driver._create_fresh_driver = factory
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda elements, *, page_number: {
             "products": [tile["text"] for tile in elements],
@@ -953,7 +953,7 @@ def test_extract_text_returns_empty_for_none_element():
     driver = DummyWebDriverHarness()
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, None)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, None)
 
     # THEN: an empty string is returned
     assert result == ""
@@ -965,7 +965,7 @@ def test_extract_text_returns_stripped_string_passthrough():
     text = "  Milk 2L  "
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, text)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, text)
 
     # THEN: the string is returned stripped
     assert result == "Milk 2L"
@@ -977,7 +977,7 @@ def test_extract_text_uses_element_dot_text():
     element = DummyProductElement(text="Bread 1 loaf\n$3.00\n$3.00 / 1EA")
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, element)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
     # THEN: the element's text is returned verbatim
     assert result == "Bread 1 loaf\n$3.00\n$3.00 / 1EA"
@@ -990,7 +990,7 @@ def test_extract_text_shadow_root_fallback_when_text_is_empty():
     element = DummyProductElement(text="")
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, element)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
     # THEN: the product text is successfully retrieved
     assert result == "Shadow Product 500g"
@@ -1003,7 +1003,7 @@ def test_extract_text_falls_through_to_shadow_when_text_raises():
     element = DummyProductElement(raise_on_text=True)
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, element)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
     # THEN: the product text is successfully retrieved
     assert result == "Shadow Product 500g"
@@ -1016,7 +1016,7 @@ def test_extract_text_stringifies_non_string_shadow_result():
     element = DummyProductElement(text="")
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, element)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
     # THEN: a string is always returned
     assert isinstance(result, str)
@@ -1033,7 +1033,7 @@ def test_extract_text_propagates_timeout_error_from_shadow_root():
     # WHEN: text is retrieved from the element
     # THEN: a TimeoutError is raised
     with pytest.raises(TimeoutError):
-        WebDriver._extract_text_from_product_element(driver, element)
+        WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
 
 def test_extract_text_propagates_timeout_error_from_element_dot_text():
@@ -1044,7 +1044,7 @@ def test_extract_text_propagates_timeout_error_from_element_dot_text():
     # WHEN: text is retrieved from the element
     # THEN: a TimeoutError is raised
     with pytest.raises(TimeoutError):
-        WebDriver._extract_text_from_product_element(driver, element)
+        WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
 
 def test_extract_text_returns_empty_when_shadow_root_returns_none():
@@ -1054,7 +1054,7 @@ def test_extract_text_returns_empty_when_shadow_root_returns_none():
     element = DummyProductElement(text="")
 
     # WHEN: text is retrieved from the element
-    result = WebDriver._extract_text_from_product_element(driver, element)
+    result = WoolworthsWebDriver._extract_text_from_product_element(driver, element)
 
     # THEN: an empty string is returned
     assert result == ""
@@ -1092,7 +1092,7 @@ def test_build_page_url_sets_page_number_and_keeps_other_params():
     url = "https://shop.test/browse/a?sort=name&pageNumber=2"
 
     # WHEN: the URL for page 5 is built
-    result = WebDriver._build_page_url(url, 5)
+    result = WoolworthsWebDriver._build_page_url(url, 5)
 
     # THEN: only the page number changes
     assert result == "https://shop.test/browse/a?sort=name&pageNumber=5"
@@ -1112,7 +1112,7 @@ def test_get_products_recovers_from_advance_error_with_fresh_driver(monkeypatch)
     _script_outcomes(driver, ["error", "end", "end"])
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect, category_name="pantry")
+    result = WoolworthsWebDriver.get_products(driver, _collect, category_name="pantry")
 
     # THEN: scraping resumes on page 2 using a fresh driver instead of stopping
     assert result["products"] == ["A", "B", "C", "D"]
@@ -1131,7 +1131,7 @@ def test_get_products_does_not_trust_missing_next_button_until_reload(monkeypatc
     remaining = _script_outcomes(driver, ["end", "advanced", "end", "end"])
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: the false end is ignored and scraping continues to the real end
     assert len(result["page_stats"]) == 2
@@ -1148,7 +1148,7 @@ def test_get_products_confirms_real_end_with_single_reload(monkeypatch):
     _script_outcomes(driver, ["end", "end"])
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: pagination ends after exactly one confirming reload
     assert result["products"] == ["A", "B"]
@@ -1166,7 +1166,7 @@ def test_get_products_keeps_partial_data_when_recovery_keeps_failing(monkeypatch
     _script_outcomes(driver, ["error"])
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: the scrape stops with the data already collected and logs an error
     assert result["products"] == ["A", "B"]
@@ -1210,7 +1210,7 @@ def test_get_products_returns_earlier_pages_and_error_when_a_later_page_crashes(
         return {"products": [tile["text"] for tile in texts], "incomplete_items": []}
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, callback)
+    result = WoolworthsWebDriver.get_products(driver, callback)
 
     # THEN: pages 1 and 2 are returned instead of the crash discarding them
     assert pages_seen == [1, 2]
@@ -1244,7 +1244,7 @@ def test_get_products_returns_earlier_pages_when_the_tile_wait_times_out(monkeyp
     driver.driver = DummySeleniumSession(pages=[["A", "B"], ["C", "D"]])
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda texts, *, page_number: {
             "products": [tile["text"] for tile in texts],
@@ -1264,7 +1264,7 @@ def test_get_products_reports_no_error_on_a_clean_run(monkeypatch):
     driver.driver = DummySeleniumSession()
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(
+    result = WoolworthsWebDriver.get_products(
         driver,
         lambda texts, *, page_number: {
             "products": [tile["text"] for tile in texts],
@@ -1296,7 +1296,7 @@ def test_extract_urls_returns_the_tile_links_and_images(script_result, expected)
     driver.driver = DummyUrlSession(result=script_result)
 
     # WHEN: the URLs are extracted from the tile
-    result = WebDriver._extract_urls_from_product_element(driver, object())
+    result = WoolworthsWebDriver._extract_urls_from_product_element(driver, object())
 
     # THEN: only the non-empty strings are returned
     assert result == expected
@@ -1308,8 +1308,12 @@ def test_extract_urls_returns_empty_for_text_only_and_failing_elements():
     driver.driver = DummyUrlSession(error=RuntimeError("stale element"))
 
     # WHEN: the URLs are extracted from each
-    from_text = WebDriver._extract_urls_from_product_element(driver, "Milk 2L")
-    from_failure = WebDriver._extract_urls_from_product_element(driver, object())
+    from_text = WoolworthsWebDriver._extract_urls_from_product_element(
+        driver, "Milk 2L"
+    )
+    from_failure = WoolworthsWebDriver._extract_urls_from_product_element(
+        driver, object()
+    )
 
     # THEN: both return an empty list instead of raising
     assert from_text == []
@@ -1367,7 +1371,7 @@ def test_get_products_recovers_when_the_tab_crashes_while_reading_a_page(monkeyp
     _crash_when_on_page(driver.driver, 1, lambda: WebDriverException("tab crashed"))
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect, category_name="pantry")
+    result = WoolworthsWebDriver.get_products(driver, _collect, category_name="pantry")
 
     # THEN: page 2 is re-read on a fresh driver and the category completes
     assert result["products"] == ["A", "B", "C", "D", "E", "F"]
@@ -1400,7 +1404,7 @@ def test_get_products_backs_off_before_retrying_a_tile_wait_timeout(monkeypatch)
     monkeypatch.setattr(web_driver_module, "WebDriverWait", WaitThatTimesOutOnce)
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: each retry waits longer than the last before restarting the driver
     assert result["products"] == ["A", "B", "C", "D", "E", "F"]
@@ -1423,7 +1427,7 @@ def test_get_products_gives_up_on_a_page_after_the_per_page_budget(monkeypatch):
     driver._create_fresh_driver = crashing_factory
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: exactly three recoveries are attempted before the category stops
     assert factory.calls == 3
@@ -1441,7 +1445,7 @@ def test_get_products_stops_retrying_when_the_category_budget_is_spent(monkeypat
     _crash_when_on_page(driver.driver, 1, lambda: WebDriverException("tab crashed"))
 
     # WHEN: page 2 crashes
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: no fresh driver is created and the earlier page is kept
     assert factory.calls == 0
@@ -1456,7 +1460,7 @@ def test_get_products_retries_a_failed_first_page(monkeypatch):
     _crash_when_on_page(driver.driver, 0, lambda: WebDriverException("tab crashed"))
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: page 1 is re-read on a fresh driver at its own URL
     assert result["products"] == ["A", "B", "C", "D", "E", "F"]
@@ -1474,7 +1478,7 @@ def test_get_products_does_not_retry_a_programming_error(monkeypatch):
 
     # WHEN/THEN: the error surfaces and no driver is restarted
     with pytest.raises(TypeError):
-        WebDriver.get_products(driver, _collect)
+        WoolworthsWebDriver.get_products(driver, _collect)
     assert factory.calls == 0
 
 
@@ -1495,7 +1499,7 @@ def test_get_page_restarts_the_driver_after_a_read_timeout(monkeypatch):
     driver.driver.get = hung_get
 
     # WHEN: the category page is opened
-    WebDriver.get_page(driver, RETRY_PAGE_URLS[0])
+    WoolworthsWebDriver.get_page(driver, RETRY_PAGE_URLS[0])
 
     # THEN: it waits, restarts the driver at the category URL and carries on
     assert factory.created_drivers[0].called[0] == ("get", RETRY_PAGE_URLS[0])
@@ -1519,7 +1523,7 @@ def test_get_page_raises_after_the_start_up_budget_is_spent(monkeypatch):
 
     # WHEN/THEN: the failure surfaces so the category is reported as failed
     with pytest.raises(RuntimeError):
-        WebDriver.get_page(driver, RETRY_PAGE_URLS[0])
+        WoolworthsWebDriver.get_page(driver, RETRY_PAGE_URLS[0])
 
 
 # ============================================================
@@ -1570,7 +1574,7 @@ def test_missing_next_button_before_the_last_page_goes_to_the_next_page_by_url(
     reloads = _record_reloads(driver)
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: pages 2 and 3 are reached by URL, and the bar's "Page 3 of 3" ends
     # pagination without a reload
@@ -1603,7 +1607,7 @@ def test_last_page_shown_by_the_page_bar_ends_without_a_reload(monkeypatch):
     reloads = _record_reloads(driver)
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: pagination ends at once, with no reload and no page guessed by URL
     assert result["products"] == ["A", "B"]
@@ -1625,7 +1629,7 @@ def test_missing_next_button_with_unreadable_page_bar_is_confirmed_by_reload(
     reloads = _record_reloads(driver)
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: no page is guessed by URL; the end is confirmed by a reload and logged
     assert result["products"] == ["A", "B"]
@@ -1659,7 +1663,7 @@ def test_failed_url_advance_is_retried_on_a_fresh_driver(monkeypatch):
     driver.driver.get = failing_get
 
     # WHEN: the products are retrieved
-    result = WebDriver.get_products(driver, _collect)
+    result = WoolworthsWebDriver.get_products(driver, _collect)
 
     # THEN: the failure is captured and page 2 is read on a fresh driver
     assert result["products"] == ["A", "B", "C", "D"]
@@ -1688,7 +1692,7 @@ def test_page_position_is_read_from_the_page_bar_text(indicator_text, expected):
     driver.driver = DummySeleniumSession(script_result=indicator_text)
 
     # WHEN: the page position is read
-    position = WebDriver._read_page_position(driver)
+    position = WoolworthsWebDriver._read_page_position(driver)
 
     # THEN: the current page and page count are parsed, or None if absent
     assert position == expected
@@ -1702,7 +1706,7 @@ def test_a_failed_page_bar_read_is_treated_as_unreadable():
     )
 
     # WHEN: the page position is read
-    position = WebDriver._read_page_position(driver)
+    position = WoolworthsWebDriver._read_page_position(driver)
 
     # THEN: it is unknown, so pagination falls back to the reload check
     assert position is None
@@ -1715,7 +1719,7 @@ def test_pagination_stop_reason_names_a_next_link_that_is_hidden(monkeypatch):
     driver.driver = DummySeleniumSession(next_button_displayed=False)
 
     # WHEN: an advance is attempted
-    outcome = WebDriver._advance_outcome(driver)
+    outcome = WoolworthsWebDriver._advance_outcome(driver)
 
     # THEN: pagination stops, and the reason says the link exists but is hidden
     assert outcome == "end"
@@ -1731,7 +1735,7 @@ def test_pagination_stop_reason_says_when_there_is_no_next_link(monkeypatch):
     driver.driver = DummySeleniumSession(next_button_missing=True)
 
     # WHEN: an advance is attempted
-    outcome = WebDriver._advance_outcome(driver)
+    outcome = WoolworthsWebDriver._advance_outcome(driver)
 
     # THEN: pagination stops, and the reason says there is no next link
     assert outcome == "end"
@@ -1751,7 +1755,7 @@ def test_an_open_dialog_is_closed_with_a_click(monkeypatch):
     driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
 
     # WHEN: dialogs are dismissed
-    WebDriver._dismiss_dialogs(driver)
+    WoolworthsWebDriver._dismiss_dialogs(driver)
 
     # THEN: its close button is clicked and the closing is logged
     assert button.events == ["close"]
@@ -1768,7 +1772,7 @@ def test_a_dialog_whose_button_cannot_be_clicked_is_closed_by_script(monkeypatch
     driver.driver.execute_script = lambda script, *args: scripts.append((script, args))
 
     # WHEN: dialogs are dismissed
-    WebDriver._dismiss_dialogs(driver)
+    WoolworthsWebDriver._dismiss_dialogs(driver)
 
     # THEN: the button is clicked by script instead
     assert scripts == [("arguments[0].click();", (button,))]
@@ -1793,7 +1797,7 @@ def test_nothing_is_clicked_unless_an_open_dialog_has_a_close_button(
     driver.driver = DummySeleniumSession(dialogs=dialogs)
 
     # WHEN: dialogs are dismissed
-    WebDriver._dismiss_dialogs(driver)
+    WoolworthsWebDriver._dismiss_dialogs(driver)
 
     # THEN: nothing is closed
     assert not any("Closed a dialog" in message for _, message in driver.logger.records)
@@ -1815,7 +1819,7 @@ def test_a_failed_dialog_check_is_left_to_the_retry_handling(monkeypatch):
 
     # WHEN/THEN: the error is not swallowed
     with pytest.raises(WebDriverException):
-        WebDriver._dismiss_dialogs(driver)
+        WoolworthsWebDriver._dismiss_dialogs(driver)
 
 
 def test_a_page_read_closes_the_dialog_before_scrolling(monkeypatch):
@@ -1831,7 +1835,7 @@ def test_a_page_read_closes_the_dialog_before_scrolling(monkeypatch):
     )
 
     # WHEN: the page is read
-    WebDriver._read_page(driver, 1)
+    WoolworthsWebDriver._read_page(driver, 1)
 
     # THEN: the dialog is closed first, so the page can scroll
     assert events[0] == "close"
@@ -1848,7 +1852,7 @@ def test_an_advance_closes_a_dialog_that_opened_after_the_page_was_read(
     driver.driver = DummySeleniumSession(dialogs=[DummyDialog(button)])
 
     # WHEN: an advance is attempted
-    WebDriver._advance_outcome(driver)
+    WoolworthsWebDriver._advance_outcome(driver)
 
     # THEN: the dialog is closed before the button is looked for
     assert button.events == ["close"]

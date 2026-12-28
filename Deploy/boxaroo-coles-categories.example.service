@@ -1,0 +1,12 @@
+[Unit]
+Description=Run Boxaroo Coles categories sequentially
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+WorkingDirectory=/home/<your-user>/boxaroo
+# Exits 3, and stops at once, if Coles' bot protection refuses the browser.
+ExecStart=/bin/bash /home/<your-user>/boxaroo/Scripts/run_long_categories.sh coles
+User=<your-user>

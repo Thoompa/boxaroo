@@ -1,44 +1,51 @@
+from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
+from time import perf_counter
+
 from Code.contracts import (
     CategoryData,
     CategoryStatus,
     IncompleteProductItem,
     ProductsData,
     RowSink,
-    TilePayload,
+    SiteBlockedError,
 )
 from Code.logger import ILogger
-from Code.product_parser import IProductParser
 from Code.web_driver import IWebDriver
-import re
-from time import perf_counter
-
-# The stockcode is in the product link (/shop/productdetails/<stockcode>/<slug>)
-# and in the image URL (/images/<n>/<stockcode>.jpg).
-SKU_PATTERN = re.compile(r"/productdetails/(\d+)|/images/\d+/(\d+)\.")
 
 
-class WoolworthsCategoryDataNormaliser:
-    """Normalises Woolworths category page payloads into Boxaroo contracts."""
+class CategoryDataNormaliser(ABC):
+    """Turns one category's scraped pages into Boxaroo rows and an outcome.
 
+    The flow is the same for every supermarket: read the expected total, save
+    each page's new rows as it is read, then judge whether the category is
+    complete. A subclass says how one product's payload becomes a row, and how
+    far the site's own total can be trusted.
+    """
+
+    supermarket_name = ""
+    # A category is partial when at least this share of the total is missing.
     GAP_WARNING_THRESHOLD = 0.5
-    # Below this, "page data" is noise from a page that hasn't finished
-    # loading rather than a real count (observed as low as 0-20).
-    MIN_TRUSTED_TOTAL = 50
-    # Woolworths caps a category listing at this many results; at this exact
+    # A smaller total than this is treated as unknown.
+    MIN_TRUSTED_TOTAL = 1
+    # The most results the site will list, when it has such a cap; at this exact
     # value the total is a cap, not a count of what the category holds.
-    CATEGORY_RESULT_CAP = 10000
+    CATEGORY_RESULT_CAP: int | None = None
 
-    def __init__(
-        self,
-        logger: ILogger,
-        web_driver: IWebDriver,
-        product_parser: IProductParser,
-        browse_url: str,
-    ):
+    def __init__(self, logger: ILogger, web_driver: IWebDriver, browse_url: str):
         self.logger = logger
         self.web_driver = web_driver
-        self.product_parser = product_parser
         self.browse_url = browse_url
+
+    @abstractmethod
+    def _parse_payload(
+        self, payload: Mapping[str, object]
+    ) -> tuple[list[str], list[str]]:
+        """Return a product's row (in CSV column order) and its missing fields."""
+
+    def _row_key(self, row: Sequence[str]) -> tuple[str, ...]:
+        """What makes a row a repeat of one already saved: by default, all of it."""
+        return tuple(row)
 
     def get_category_data(
         self, category_name: str, on_rows: RowSink | None = None
@@ -55,7 +62,7 @@ class WoolworthsCategoryDataNormaliser:
             """Pass rows not seen before to the sink and keep them."""
             new_rows: list[list[str]] = []
             for row in rows:
-                key = tuple(row)
+                key = self._row_key(row)
                 if key in seen_rows:
                     continue
                 seen_rows.add(key)
@@ -66,7 +73,7 @@ class WoolworthsCategoryDataNormaliser:
             return new_rows
 
         def commit_page(
-            payloads: list[TilePayload], page_number: int | None = None
+            payloads: Sequence[Mapping[str, object]], page_number: int | None = None
         ) -> ProductsData:
             """Parse one page's tiles and hand its new rows to the sink.
 
@@ -99,7 +106,7 @@ class WoolworthsCategoryDataNormaliser:
                 )
             elif total_capped:
                 self.logger.log(
-                    f"{category_name} total count is Woolworths' "
+                    f"{category_name} total count is {self.supermarket_name}' "
                     f"{self.CATEGORY_RESULT_CAP} result cap, not a real count; "
                     "skipping scrape-gap check"
                 )
@@ -199,6 +206,9 @@ class WoolworthsCategoryDataNormaliser:
                     else 0
                 ),
             }
+        except SiteBlockedError:
+            # Ends the run, not just this category; rows already read are saved.
+            raise
         except Exception as e:
             msg = getattr(e, "msg", None) or str(e) or repr(e)
             self.logger.error(f"{type(e).__name__}: {msg}")
@@ -223,25 +233,17 @@ class WoolworthsCategoryDataNormaliser:
     ) -> tuple[int | None, bool]:
         """Judge whether a "page data" total is trustworthy.
 
-        Returns (total, is_capped). A total below MIN_TRUSTED_TOTAL is noise
-        from a page that hasn't finished loading and comes back as None, same
-        as a missing total. Exactly CATEGORY_RESULT_CAP is a real count but
-        caps out what Woolworths will report, so it can't be compared against
+        Returns (total, is_capped). A total below MIN_TRUSTED_TOTAL comes back
+        as None, same as a missing total. Exactly CATEGORY_RESULT_CAP is a real count but
+        caps out what the site will report, so it can't be compared against
         scraped_count to judge completeness.
         """
         if raw_total is None or raw_total < self.MIN_TRUSTED_TOTAL:
             return None, False
         return raw_total, raw_total == self.CATEGORY_RESULT_CAP
 
-    def _extract_sku(self, urls: list[str]) -> str:
-        for url in urls:
-            match = SKU_PATTERN.search(url)
-            if match:
-                return match.group(1) or match.group(2)
-        return ""
-
     def _get_products_data(
-        self, products: list[TilePayload], page_number: int | None = None
+        self, products: Sequence[Mapping[str, object]], page_number: int | None = None
     ) -> ProductsData:
         products_data = []
         incomplete_items = []
@@ -257,29 +259,13 @@ class WoolworthsCategoryDataNormaliser:
 
         for i, payload in enumerate(products):
             try:
-                if isinstance(payload, str):
-                    payload = {"text": payload, "urls": []}
-                sku = self._extract_sku(payload["urls"])
-                parsed_product = self.product_parser.parse(payload["text"])
+                row, missing_fields = self._parse_payload(payload)
+                product_name = row[0]
 
-                product_name = parsed_product["name"]
-                price = parsed_product["price"]
-                unit_price = parsed_product["unit_price"]
-                promotion = parsed_product["promotion"]
-                missing_fields = list(parsed_product["missing_fields"])
-                if not sku:
-                    missing_fields.append("sku")
-
-                if not price and unit_price:
-                    price = unit_price
-
-                if any([product_name, price, unit_price, promotion]):
-                    products_data.append(
-                        [product_name, price, unit_price, promotion, sku]
-                    )
-                    self.logger.debug(
-                        f"Parsed product {i}: {[product_name, price, unit_price, promotion, sku]}"
-                    )
+                # A row holding nothing but an id is not a product
+                if any(row[:-1]):
+                    products_data.append(row)
+                    self.logger.debug(f"Parsed product {i}: {row}")
 
                     if missing_fields:
                         item_name = product_name if product_name else "[unknown]"
@@ -304,7 +290,7 @@ class WoolworthsCategoryDataNormaliser:
         deduped: list[list[str]] = []
 
         for product in products:
-            key = tuple(product)
+            key = self._row_key(product)
             if key in seen:
                 continue
             seen.add(key)

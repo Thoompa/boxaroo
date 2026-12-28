@@ -1,10 +1,20 @@
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any, Callable, Iterable, NotRequired, Protocol, Sequence, TypedDict
+from typing import (
+    Any,
+    Callable,
+    Iterable,
+    Mapping,
+    NotRequired,
+    Protocol,
+    Sequence,
+    TypedDict,
+)
 
 
 class Supermarket(Enum):
     WOOLWORTHS = "woolworths"
+    COLES = "coles"
 
 
 class ListSize(Enum):
@@ -22,6 +32,14 @@ class LoggingLevel(Enum):
     ERROR = 4
 
 
+class SiteBlockedError(Exception):
+    """The supermarket refused to serve us a page.
+
+    Not a flaky page: it is never retried, and it ends the whole run, because
+    asking again would only repeat a request the site has already turned down.
+    """
+
+
 class WebsiteCategory(TypedDict):
     name: str
     href: str
@@ -30,14 +48,6 @@ class WebsiteCategory(TypedDict):
 class IncompleteProductItem(TypedDict):
     name: str
     missing: list[str]
-
-
-class TilePayload(TypedDict):
-    """What the web driver reads from one product tile; the supermarket adapter
-    turns it into a row (text gives the fields, urls can give the product id)."""
-
-    text: str
-    urls: list[str]
 
 
 class ProductsData(TypedDict):
@@ -50,7 +60,7 @@ ProductsCallbackResult = ProductsData | list[list[str]]
 
 class ProductsCallback(Protocol):
     def __call__(
-        self, products: list[TilePayload], *, page_number: int
+        self, products: Sequence[Mapping[str, object]], *, page_number: int
     ) -> ProductsCallbackResult: ...
 
 

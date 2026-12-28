@@ -22,16 +22,14 @@ from Code.contracts import (
     IFileHandler,
 )
 from Code import diagnostics, failure_capture
-from Code.web_driver import (
-    DIALOG_CLOSE_BUTTON_SELECTOR,
-    MODAL_DIALOG_SELECTOR,
-    NEXT_BUTTON_LOCATORS,
+from Code.web_driver import DIALOG_CLOSE_BUTTON_SELECTOR, MODAL_DIALOG_SELECTOR
+from Code.woolworths.category_data_normaliser import WoolworthsCategoryDataNormaliser
+from Code.woolworths.category_source import WoolworthsCategorySource
+from Code.woolworths.product_tiles import (
     PRODUCT_GRID_TILE_SELECTOR,
     PRODUCT_TILE_SELECTOR,
-    WebDriver,
 )
-from Code.woolworths_category_data_normaliser import WoolworthsCategoryDataNormaliser
-from Code.woolworths_category_source import WoolworthsCategorySource
+from Code.woolworths.web_driver import NEXT_BUTTON_LOCATORS, WoolworthsWebDriver
 
 
 class DummyLogger(ILogger):
@@ -305,7 +303,7 @@ class DummySupermarket(ISuperMarket):
         }
 
 
-class DummyWebDriverHarness(WebDriver):
+class DummyWebDriverHarness(WoolworthsWebDriver):
     def __init__(self, products_response=None):
         self.scripts = []
         self.driver: Any = None

@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 import pytest
 
-from Code import woolworths_category_source
+from Code.woolworths import category_source as woolworths_category_source
 from Code.contracts import ListSize
 from Tests.test_helpers import (
     DummyLogger,
@@ -406,7 +406,7 @@ def test_get_supermarket_categories_returns_empty_when_script_returns_non_list_a
     )
 
     # WHEN: supermarket categories are retrieved while all retries yield a non-list
-    with patch("Code.woolworths_category_source.time.sleep"):
+    with patch("Code.woolworths.category_source.time.sleep"):
         result = source._get_supermarket_categories()
 
     # THEN: empty list is returned

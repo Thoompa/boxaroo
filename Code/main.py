@@ -17,14 +17,18 @@ from Code.list_size_help import (
     load_performance_profile,
 )
 from Code.logger import Logger
-from Code.product_parser import ProductParser
+from Code.woolworths.product_parser import ProductParser
 from Code.scrape_coordinator import RunSummary, ScrapeCoordinator
 from Code.supermarket_factory import (
     ISuperMarket,
     resolve_supermarket,
     supermarket_factory,
+    web_driver_class_for,
 )
-from Code.web_driver import WebDriver
+
+# Exit code when the site refused us, as opposed to 1 for a partial or failed
+# run, so a batch can stop instead of trying the next category.
+EXIT_BLOCKED = 3
 
 
 def _build_output_file_name(
@@ -64,6 +68,7 @@ def _build_run_context(
 
 def _prepare_runtime_dependencies(
     *,
+    selected_supermarket: Supermarket,
     file_handler,
     logger,
     web_driver,
@@ -87,7 +92,7 @@ def _prepare_runtime_dependencies(
             else 12
         )
         file_handler = file_handler or FileHandler(file_name, file_path, header, logger)
-        web_driver = WebDriver(
+        web_driver = web_driver_class_for(selected_supermarket)(
             logger=logger,
             headless=headless,
             proxy_server=proxy_server,
@@ -188,6 +193,7 @@ def main(
     ) = _build_run_context(default_list_size, category, supermarket)
 
     file_handler, web_driver, injected_web_driver = _prepare_runtime_dependencies(
+        selected_supermarket=selected_supermarket,
         file_handler=file_handler,
         logger=logger,
         web_driver=web_driver,
@@ -235,6 +241,9 @@ def main(
             scrape_succeeded,
             lifecycle_started,
         )
+
+    if summary is not None and summary.blocked:
+        raise SystemExit(EXIT_BLOCKED)
 
     # Surface partial or failed categories to the caller (systemd, shell
     # scripts) instead of exiting 0 after a run that lost data.

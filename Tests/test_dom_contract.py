@@ -14,9 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from Code import web_driver, woolworths_category_source
-from Code.product_parser import ProductParser
-from Code.web_driver import PRODUCT_GRID_TILE_SELECTOR, WebDriver
+from Code import web_driver
+from Code.woolworths import category_source as woolworths_category_source
+from Code.woolworths.product_parser import ProductParser
+from Code.woolworths.product_tiles import PRODUCT_GRID_TILE_SELECTOR
+from Code.woolworths.web_driver import WoolworthsWebDriver
 from Tests.test_helpers import (
     DummyLogger,
     make_woolworths_category_data_normaliser,
@@ -31,7 +33,7 @@ STABLE_CATEGORIES = ["fruit-veg", "dairy-eggs-fridge", "pantry", "bakery"]
 def selenium_driver():
     """Headless Chrome shared by these tests; skipped when Chrome isn't available."""
     try:
-        browser = WebDriver(logger=DummyLogger(), headless=True)
+        browser = WoolworthsWebDriver(logger=DummyLogger(), headless=True)
     except Exception as exc:
         pytest.skip(f"Chrome is not available: {type(exc).__name__}: {exc}")
     yield browser.driver
@@ -84,7 +86,7 @@ def discover_categories(browser, tmp_path):
 
 
 def read_total(browser):
-    return WebDriver.get_category_total_items(browser)
+    return WoolworthsWebDriver.get_category_total_items(browser)
 
 
 # ============================================================
@@ -283,7 +285,7 @@ def tile_ids(browser, selector):
 
 def tile_reader(selenium_driver):
     """A WebDriver using the test browser, without starting a second Chrome."""
-    reader = WebDriver.__new__(WebDriver)
+    reader = WoolworthsWebDriver.__new__(WoolworthsWebDriver)
     reader.driver = selenium_driver
     reader.logger = DummyLogger()
     return reader

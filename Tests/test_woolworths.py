@@ -3,7 +3,7 @@ import json
 import pytest
 
 from Code.contracts import ListSize
-from Code.woolworths import Woolworths
+from Code.woolworths.adapter import Woolworths
 from Tests.test_helpers import (
     DummyFileHandler,
     DummyLogger,

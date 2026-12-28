@@ -9,7 +9,7 @@ import pytest
 
 from Code import failure_capture
 from Code.contracts import ILogger
-from Code.web_driver import WebDriver
+from Code.woolworths.web_driver import WoolworthsWebDriver
 
 FAILURE_DIR = Path(__file__).resolve().parent.parent / "Logs" / "live-test-failures"
 
@@ -73,7 +73,7 @@ def pytest_runtest_makereport(item, call):
     setattr(item, f"rep_{report.when}", report)
 
 
-def _save_failure_artifacts(driver: WebDriver, test_name: str) -> None:
+def _save_failure_artifacts(driver: WoolworthsWebDriver, test_name: str) -> None:
     safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", test_name)
     stem = FAILURE_DIR / f"{datetime.now():%Y%m%d-%H%M%S}-{safe_name}"
     FAILURE_DIR.mkdir(parents=True, exist_ok=True)
@@ -91,7 +91,7 @@ def _save_failure_artifacts(driver: WebDriver, test_name: str) -> None:
 def _live_browser():
     """One real browser shared by every live test in the session (launching is slow)."""
     headless = os.getenv("BOXAROO_LIVE_HEADED") != "1"
-    driver = WebDriver(logger=PrintingLogger(), headless=headless)
+    driver = WoolworthsWebDriver(logger=PrintingLogger(), headless=headless)
     try:
         yield driver
     finally:
@@ -120,7 +120,7 @@ def limit_pages(monkeypatch):
     allowed page is replaced with "no next page". Patches the pagination entry
     point, which differs between versions of web_driver.py."""
 
-    def limit(driver: WebDriver, max_pages: int) -> None:
+    def limit(driver: WoolworthsWebDriver, max_pages: int) -> None:
         method_name = next(
             name
             for name in ("_advance_with_recovery", "_advance_to_next_page")

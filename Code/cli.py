@@ -11,13 +11,14 @@ def _build_supermarket_help() -> str:
     supported_supermarkets = ", ".join(market.value for market in Supermarket)
     return (
         "Supermarket adapter key to run "
-        f"(supported supermarkets: {supported_supermarkets})."
+        f"(supported supermarkets: {supported_supermarkets}). "
+        "The --list_size figures are for Woolworths."
     )
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Boxaroo Woolworths scraper. Scrape product data for selected category list sizes and write results to CSV."
+        description="Boxaroo supermarket scraper. Scrape product data for selected category list sizes and write results to CSV."
     )
     parser.add_argument(
         "--list_size",

@@ -16,7 +16,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from Code.diagnostics import first_line, is_unresponsive
-from Code.product_tiles import PRODUCT_TILE_SELECTOR
 
 FAILURE_CAPTURE_ROOT = Path("Logs") / "failure-captures"
 MAX_CAPTURES_PER_CATEGORY = 6
@@ -43,16 +42,20 @@ CHALLENGE_MARKERS = (
     "blocked",
 )
 
+# Arguments: the selector for tiles in the product grid, and for every tile.
 PAGE_STATE_SCRIPT = """
+function count(selector) {
+    return selector ? document.querySelectorAll(selector).length : null;
+}
 var text = (document.body && document.body.innerText) || '';
 return {
     title: document.title,
     ready_state: document.readyState,
-    tiles_total: document.querySelectorAll(TILE_SELECTOR).length,
-    tiles_in_grid: document.querySelectorAll(arguments[0]).length,
+    tiles_total: count(arguments[1]),
+    tiles_in_grid: count(arguments[0]),
     body_text: text.slice(0, 200000)
 };
-""".replace("TILE_SELECTOR", json.dumps(PRODUCT_TILE_SELECTOR))
+"""
 
 RESOURCE_TIMING_SCRIPT = """
 return performance.getEntriesByType('resource').map(function (e) {
@@ -152,6 +155,7 @@ class FailureCapturer:
         exc: BaseException,
         requested_url: str | None,
         grid_selector: str,
+        tile_selector: str = "",
         stats: dict[str, Any] | None = None,
         driver_responsive: bool = True,
     ) -> str | None:
@@ -181,6 +185,7 @@ class FailureCapturer:
                 exc,
                 requested_url,
                 grid_selector,
+                tile_selector,
                 stats,
                 driver_responsive and not is_unresponsive(exc),
             )
@@ -198,6 +203,7 @@ class FailureCapturer:
         exc: BaseException,
         requested_url: str | None,
         grid_selector: str,
+        tile_selector: str,
         stats: dict[str, Any] | None,
         responsive: bool,
     ) -> dict[str, Any]:
@@ -251,7 +257,9 @@ class FailureCapturer:
         state: dict[str, Any] = {}
 
         def read_state() -> str:
-            result = driver.execute_script(PAGE_STATE_SCRIPT, grid_selector)
+            result = driver.execute_script(
+                PAGE_STATE_SCRIPT, grid_selector, tile_selector
+            )
             if not isinstance(result, dict):
                 raise ValueError("page state script returned no data")
             state.update(result)
@@ -264,7 +272,9 @@ class FailureCapturer:
         meta["tiles_in_grid"] = state.get("tiles_in_grid") if state_note else None
         body_text = state.get("body_text") or ""
         meta["body_text_preview"] = body_text[:BODY_TEXT_PREVIEW_CHARS]
-        meta["challenge_markers"] = find_challenge_markers(state.get("title"), body_text)
+        meta["challenge_markers"] = find_challenge_markers(
+            state.get("title"), body_text
+        )
 
         def read_resources() -> dict[str, Any]:
             entries = driver.execute_script(RESOURCE_TIMING_SCRIPT)

@@ -18,7 +18,12 @@ from datetime import datetime, timezone
 from time import perf_counter
 
 from Code.file_handler import IFileHandler
-from Code.contracts import CategoryStatus, ISuperMarket, ListSize
+from Code.contracts import (
+    CategoryStatus,
+    ISuperMarket,
+    ListSize,
+    SiteBlockedError,
+)
 from Code.logger import ILogger
 
 
@@ -33,10 +38,16 @@ class RunSummary:
     products_found: int = 0
     products_scraped: int = 0
     incomplete_products: int = 0
+    # The site refused us, so the run stopped early.
+    blocked: bool = False
 
     @property
     def ok(self) -> bool:
-        return self.categories_partial == 0 and self.categories_failed == 0
+        return (
+            self.categories_partial == 0
+            and self.categories_failed == 0
+            and not self.blocked
+        )
 
 
 class ScrapeCoordinator:
@@ -60,16 +71,28 @@ class ScrapeCoordinator:
     ) -> RunSummary:
         start_time = perf_counter()
         self.logger.log(f"Scraping {type(self.supermarket).__name__} categories")
-        categories = self.supermarket.get_categories(
-            list_size,
-            category=category,
-            refresh_category_lists=refresh_category_lists,
-        )
-
-        summary = RunSummary(categories_attempted=len(categories))
+        summary = RunSummary()
+        try:
+            categories = self.supermarket.get_categories(
+                list_size,
+                category=category,
+                refresh_category_lists=refresh_category_lists,
+            )
+        except SiteBlockedError as exc:
+            self.logger.error(f"Could not read the category list: {exc}")
+            summary.blocked = True
+            categories = []
 
         for category in categories:
+            summary.categories_attempted += 1
             self._scrape_category(category, summary)
+            if summary.blocked:
+                skipped = len(categories) - summary.categories_attempted
+                self.logger.error(
+                    f"Stopping the run: the site is blocking us "
+                    f"({skipped} categories not attempted)"
+                )
+                break
 
         elapsed_seconds = perf_counter() - start_time
 
@@ -108,6 +131,8 @@ class ScrapeCoordinator:
                 category, on_rows=store_page
             )
         except Exception as exc:
+            if isinstance(exc, SiteBlockedError):
+                summary.blocked = True
             self.logger.error(
                 f"Failed to scrape category '{category}': {type(exc).__name__}: {exc}"
             )

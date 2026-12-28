@@ -1,21 +1,18 @@
-import re
 import os
-import platform
 import shutil
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
 from selenium.webdriver.chrome.webdriver import WebDriver as ChromeWebDriver
-from selenium_stealth import stealth
 from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
+from abc import abstractmethod
+from collections.abc import Callable
 from typing import Any, cast
 import time
 import random
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from Code import diagnostics, failure_capture
-from Code.product_tiles import PRODUCT_GRID_TILE_SELECTOR, PRODUCT_TILE_SELECTOR
 from Code.contracts import (
     IncompleteProductItem,
     ILogger,
@@ -23,17 +20,7 @@ from Code.contracts import (
     PageStats,
     ProductsCallback,
     ProductsPageResult,
-)
-
-NEXT_BUTTON_LOCATORS = (
-    (By.CSS_SELECTOR, "a[rel='next']"),
-    (By.CSS_SELECTOR, "a[aria-labelledby='next']"),
-    (
-        By.XPATH,
-        "//a[normalize-space()='Next' or .//span[normalize-space()='Next']]",
-    ),
-    (By.CSS_SELECTOR, "a[class*='pagination-next']"),
-    (By.CSS_SELECTOR, ".paging-next"),
+    SiteBlockedError,
 )
 
 # A modal dialog covering the page, such as the "What's new" promo shown from
@@ -45,34 +32,9 @@ NEXT_BUTTON_LOCATORS = (
 MODAL_DIALOG_SELECTOR = '[role="dialog"][aria-modal="true"]'
 DIALOG_CLOSE_BUTTON_SELECTOR = 'button[aria-label="Close"]'
 
-# The "Page X of Y" indicator in the pagination bar. Only the indicator is read:
-# the page-number links follow it, so the whole bar's text runs together
-# ("Page 1 of 2781234...").
-PAGINATION_INDICATOR_SELECTOR = 'nav[aria-label="Pagination"] [role="region"]'
-PAGE_POSITION_PATTERN = re.compile(r"page\s*(\d+)\s*of\s*(\d+)", re.IGNORECASE)
-# Reads the indicator's text by script, which works even while Selenium
-# considers the bar not displayed.
-PAGE_POSITION_SCRIPT = """
-var indicator = document.querySelector(arguments[0]);
-return indicator ? indicator.textContent : '';
-"""
-
-
 PAGINATION_ADVANCED = "advanced"
 PAGINATION_END = "end"
 PAGINATION_ERROR = "error"
-
-# Every link and image URL in a tile, shadow root included. Which of them holds
-# the product id is for the supermarket's normaliser to decide.
-TILE_URLS_SCRIPT = """
-var root = arguments[0] && (arguments[0].shadowRoot || arguments[0]);
-if (!root) { return []; }
-var urls = [];
-root.querySelectorAll('a[href], img[src]').forEach(function (node) {
-    urls.push(node.getAttribute('href') || node.getAttribute('src') || '');
-});
-return urls;
-"""
 
 MAX_ADVANCE_RECOVERIES = 3
 END_CONFIRMATION_WAIT_SECONDS = 10
@@ -87,6 +49,23 @@ TIMEOUT_BACKOFF_SECONDS = (30, 60, 120)
 
 
 class WebDriver(IWebDriver):
+    """Browser lifecycle, retries, recovery and pagination shared by every site.
+
+    What differs between supermarkets is left to a subclass per site: the
+    attributes below, `_read_page`, `_read_page_position`,
+    `get_category_total_items` and, where needed, `_add_site_options`,
+    `_prepare_driver` and `_raise_if_blocked`.
+    """
+
+    # (by, selector) pairs that find the link to the next page, tried in order.
+    next_button_locators: tuple[tuple[str, str], ...] = ()
+    # The query parameter holding the page number in a category URL.
+    page_query_parameter = "page"
+    # Every product tile on the page, and only those in the category's grid.
+    # Used for diagnostics here; how tiles are read is up to the subclass.
+    product_tile_selector = ""
+    product_grid_tile_selector = ""
+
     # Restarts used so far for the current category (see CATEGORY_RETRY_BUDGET).
     category_retries = 0
     _category_url: str | None = None
@@ -206,10 +185,7 @@ class WebDriver(IWebDriver):
         if browser_binary:
             chrome_options.binary_location = browser_binary
 
-        # Anti-bot bypass arguments
-        chrome_options.add_argument("--disable-blink-features=AutomationControlled")
-        chrome_options.add_experimental_option("excludeSwitches", ["enable-automation"])
-        chrome_options.add_experimental_option("useAutomationExtension", False)
+        self._add_site_options(chrome_options)
         chrome_options.add_argument("--disable-extensions")
         chrome_options.add_argument("--no-sandbox")
         chrome_options.add_argument("--disable-dev-shm-usage")
@@ -238,22 +214,9 @@ class WebDriver(IWebDriver):
                 ) from exc
             raise
 
-        platform_name = os.getenv(
-            "SELENIUM_STEALTH_PLATFORM", f"Linux {platform.machine()}"
-        )
+        self._prepare_driver()
 
-        # Apply selenium-stealth
-        stealth(
-            self.driver,
-            languages=["en-US", "en"],
-            vendor="Google Inc.",
-            platform=platform_name,
-            webgl_vendor="Intel Inc.",
-            renderer="Intel Iris OpenGL Engine",
-            fix_hairline=True,
-        )
-
-        # Set window size to avoid detection
+        # A desktop-sized window, so the desktop layout is served
         self.driver.set_window_size(1920, 1080)
 
         self._mark_driver_started()
@@ -269,13 +232,39 @@ class WebDriver(IWebDriver):
         )
 
     def _create_fresh_driver(self):
-        return WebDriver(
+        return type(self)(
             headless=self.headless,
             proxy_server=self.proxy_server,
             hard_driver_reset=self.hard_driver_reset,
             max_pages_per_session=self.max_pages_per_session,
             logger=self.logger,
         )
+
+    def _add_site_options(self, chrome_options: Options) -> None:
+        """Add the Chrome options only this site needs. None by default."""
+
+    def _prepare_driver(self) -> None:
+        """Set up a newly started browser for this site. Nothing by default."""
+
+    def _raise_if_blocked(self) -> None:
+        """Raise SiteBlockedError if the site refused this page.
+
+        Does nothing by default. A site that overrides it is never retried
+        after a refusal: the error goes straight up and ends the run.
+        """
+
+    @abstractmethod
+    def _read_page(
+        self, page_number: int
+    ) -> tuple[list[Any], list[dict[str, Any]], int]:
+        """Return the current page's products, payloads and extraction failures."""
+
+    @abstractmethod
+    def _read_page_position(self) -> tuple[int, int] | None:
+        """Return (current page, page count), or None when it can't be read."""
+
+    def _wait_until(self, condition: Callable[[Any], Any], timeout: float) -> Any:
+        return WebDriverWait(self.driver, timeout).until(condition)
 
     def get_page(self, url: str) -> None:
         """Open a page, restarting the driver if the browser is hung.
@@ -301,7 +290,10 @@ class WebDriver(IWebDriver):
                 self.driver.get(url)
                 # Add delay after page load to simulate reading
                 time.sleep(random.uniform(2, 5))
+                self._raise_if_blocked()
                 return
+            except SiteBlockedError:
+                raise
             except Exception as exc:
                 attempt += 1
                 if not self._begin_retry(
@@ -310,7 +302,10 @@ class WebDriver(IWebDriver):
                     raise
                 try:
                     self._reset_driver_for_next_page(url)
+                    self._raise_if_blocked()
                     return
+                except SiteBlockedError:
+                    raise
                 except Exception as reset_exc:
                     self.logger.warning(
                         f"Start-up restart failed: {type(reset_exc).__name__}: {reset_exc}"
@@ -354,6 +349,7 @@ class WebDriver(IWebDriver):
                 uptime_s=self._driver_uptime_seconds(),
                 pages_this_driver=self._pages_this_driver,
                 probe_driver=not diagnostics.is_unresponsive(exc),
+                tile_selector=self.product_tile_selector,
             )
             if self._failure_capturer is None:
                 self._failure_capturer = failure_capture.FailureCapturer()
@@ -364,7 +360,8 @@ class WebDriver(IWebDriver):
                 attempt=attempt,
                 exc=exc,
                 requested_url=url or self._category_url,
-                grid_selector=PRODUCT_GRID_TILE_SELECTOR,
+                grid_selector=self.product_grid_tile_selector,
+                tile_selector=self.product_tile_selector,
                 stats=stats,
                 driver_responsive=not stats.get("driver_unresponsive"),
             )
@@ -430,76 +427,6 @@ class WebDriver(IWebDriver):
     def quit(self) -> None:
         self.driver.quit()
 
-    def get_category_total_items(self) -> int | None:
-        # Read visible total count from the page. Try a few common selectors, then fallback to counting tiles.
-        script = r"""
-        try {
-            var selectors = [
-                '[class*="pagination-info_component_pagination-info"]',
-                '.ais-Stats-text',
-                '.search-result-count',
-                '.search-results-count',
-                '.ais-SearchResults__status',
-                '.paging-summary',
-                '.results-count',
-                '.search-title',
-                '.search-title-count'
-            ];
-            for (var s of selectors) {
-                var el = document.querySelector(s);
-                if (el && el.textContent && el.textContent.trim().length > 0) {
-                    return el.textContent.trim();
-                }
-            }
-            var bodyText = (document.body && (document.body.innerText || document.body.textContent)) || '';
-            var displayMatch = bodyText.match(/displaying\s+\d+\s*[–-]\s*(?:to\s*)?\d+\s+of\s+\d[\d,]*\s+products/i);
-            if (displayMatch && displayMatch[0]) {
-                return displayMatch[0].trim();
-            }
-            var rangeMatch = bodyText.match(/\b\d[\d,]*\s*[–-]\s*(?:to\s*)?\d[\d,]*\s+of\s+\d[\d,]*\s+products\b/i);
-            if (rangeMatch && rangeMatch[0]) {
-                return rangeMatch[0].trim();
-            }
-            var tiles = document.querySelectorAll(arguments[0]);
-            if (!tiles.length) {
-                tiles = document.querySelectorAll(arguments[1]);
-            }
-            if (tiles) {
-                return 'product-tiles:' + tiles.length;
-            }
-            return '';
-        } catch (e) {
-            return '';
-        }
-        """
-        raw_text = self.execute_script(
-            script, PRODUCT_GRID_TILE_SELECTOR, PRODUCT_TILE_SELECTOR
-        )
-        if not raw_text or not raw_text.strip():
-            return None
-
-        if raw_text.startswith("product-tiles:"):
-            try:
-                return int(raw_text.split(":", 1)[1])
-            except ValueError:
-                return None
-
-        total_match = re.search(r"\bof\s+(\d[\d,]*)\b", raw_text, re.IGNORECASE)
-        if total_match:
-            try:
-                return int(total_match.group(1).replace(",", ""))
-            except ValueError:
-                return None
-
-        matches = re.findall(r"\d[\d,]*", raw_text)
-        if matches:
-            try:
-                return int(matches[-1].replace(",", ""))
-            except ValueError:
-                return None
-
-        return None
-
     def _advance_to_next_page(self) -> bool:
         return self._advance_outcome() == PAGINATION_ADVANCED
 
@@ -507,6 +434,8 @@ class WebDriver(IWebDriver):
         """Try to move to the next page and report why we did or did not."""
         self._pagination_stop_reason = ""
         try:
+            self._raise_if_blocked()
+
             # The dialog may have opened after the page was read
             self._dismiss_dialogs()
 
@@ -560,6 +489,8 @@ class WebDriver(IWebDriver):
                     f"clicked next but the URL stayed {current_url}"
                 )
             return PAGINATION_ADVANCED
+        except SiteBlockedError:
+            raise
         except Exception as exc:
             self._capture_failure(exc, 0)
             self.logger.warning(
@@ -613,7 +544,7 @@ class WebDriver(IWebDriver):
         in the page but is hidden (or appeared after the wait).
         """
         matched = []
-        for by, selector in NEXT_BUTTON_LOCATORS:
+        for by, selector in self.next_button_locators:
             try:
                 if self.driver.find_elements(by, selector):
                     matched.append(selector)
@@ -635,32 +566,11 @@ class WebDriver(IWebDriver):
         )
         self.logger.log(f"Pagination end on {where}: {reason}")
 
-    def _read_page_position(self) -> tuple[int, int] | None:
-        """Return (current page, page count) from the pagination bar.
-
-        None when the bar can't be read, so callers fall back to confirming
-        the end with a reload.
-        """
-        try:
-            text = self.driver.execute_script(
-                PAGE_POSITION_SCRIPT, PAGINATION_INDICATOR_SELECTOR
-            )
-        except Exception as exc:
-            self.logger.debug(
-                "Could not read the pagination bar: "
-                f"{type(exc).__name__}: {diagnostics.first_line(str(exc))}"
-            )
-            return None
-        match = PAGE_POSITION_PATTERN.search(text if isinstance(text, str) else "")
-        if not match:
-            return None
-        return int(match.group(1)), int(match.group(2))
-
     def _advance_by_url(self, base_url: str, page_number: int, page_count: int) -> str:
         """Go to the next page by its URL when the next button can't be used.
 
         This is the same request following the button's link makes (its href is
-        the ?pageNumber= URL); it only skips waiting for the button.
+        the page-numbered URL); it only skips waiting for the button.
         """
         next_page = page_number + 1
         next_page_url = self._build_page_url(base_url, next_page)
@@ -681,12 +591,14 @@ class WebDriver(IWebDriver):
             return PAGINATION_ERROR
         return PAGINATION_ADVANCED
 
-    @staticmethod
-    def _build_page_url(base_url: str, page_number: int) -> str:
-        """Return base_url with its pageNumber query parameter set."""
+    @classmethod
+    def _build_page_url(cls, base_url: str, page_number: int) -> str:
+        """Return base_url with its page number query parameter set."""
         parts = urlparse(base_url)
-        query = [(k, v) for k, v in parse_qsl(parts.query) if k != "pageNumber"]
-        query.append(("pageNumber", str(page_number)))
+        query = [
+            (k, v) for k, v in parse_qsl(parts.query) if k != cls.page_query_parameter
+        ]
+        query.append((cls.page_query_parameter, str(page_number)))
         return urlunparse(parts._replace(query=urlencode(query)))
 
     def _advance_with_recovery(self, base_url: str, page_number: int) -> bool:
@@ -718,6 +630,8 @@ class WebDriver(IWebDriver):
                 try:
                     self.reload_page()
                     outcome = self._advance_outcome(END_CONFIRMATION_WAIT_SECONDS)
+                except SiteBlockedError:
+                    raise
                 except Exception as exc:
                     self._capture_failure(exc, attempt)
                     self.logger.warning(
@@ -753,7 +667,7 @@ class WebDriver(IWebDriver):
 
     def _find_next_button(self, timeout: int = 0) -> Any | None:
         def locate(driver: Any) -> Any | bool:
-            for by, selector in NEXT_BUTTON_LOCATORS:
+            for by, selector in self.next_button_locators:
                 try:
                     candidate = driver.find_element(by, selector)
                 except Exception:
@@ -776,87 +690,10 @@ class WebDriver(IWebDriver):
             return False
 
         if timeout > 0:
-            return WebDriverWait(self.driver, timeout).until(locate)
+            return self._wait_until(locate, timeout)
 
         next_button = locate(self.driver)
         return next_button if next_button is not False else None
-
-    def _extract_text_from_product_element(self, element: Any) -> str:
-        """Return plain product text from a Selenium tile element."""
-        if element is None:
-            return ""
-
-        if isinstance(element, str):
-            return element.strip()
-
-        try:
-            text = element.text or ""
-        except TimeoutError:
-            raise
-        except Exception:
-            text = ""
-
-        if isinstance(text, str) and text.strip():
-            return text.strip()
-
-        # If direct text is empty, read it in the page: from the shadow root of a
-        # legacy wc-product-tile, otherwise the rendered text of a v2 tile.
-        shadow_script = """
-        var element = arguments[0];
-        if (!element) {
-            return "";
-        }
-        if (element.shadowRoot) {
-            var section = element.shadowRoot.querySelector("section > div");
-            return section ? section.textContent.trim() : "";
-        }
-        return (element.innerText || "").trim();
-        """
-        try:
-            text = self.driver.execute_script(shadow_script, element)
-        except TimeoutError:
-            raise
-        except Exception:
-            text = ""
-
-        if text is None:
-            return ""
-
-        if isinstance(text, str):
-            return text.strip()
-
-        try:
-            return str(text).strip()
-        except Exception:
-            return ""
-
-    def _find_product_tiles(self) -> list[Any]:
-        """Return the tiles in the product grid, leaving out the carousels.
-
-        Falls back to every tile on the page if the grid can't be found, so a
-        markup change costs some unrelated rows rather than the whole category.
-        """
-        grid_tiles = self.driver.find_elements(
-            By.CSS_SELECTOR, PRODUCT_GRID_TILE_SELECTOR
-        )
-        if grid_tiles:
-            return grid_tiles
-        self.logger.warning(
-            "Product grid not found; collecting every product tile on the page"
-        )
-        return self.driver.find_elements(By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR)
-
-    def _extract_urls_from_product_element(self, element: Any) -> list[str]:
-        """Return the link and image URLs in a tile, or [] when there are none."""
-        if element is None or isinstance(element, str):
-            return []
-        try:
-            urls = self.driver.execute_script(TILE_URLS_SCRIPT, element)
-        except Exception:
-            return []
-        if not isinstance(urls, list):
-            return []
-        return [url for url in urls if isinstance(url, str) and url]
 
     def _get_next_page_url(self) -> str | None:
         try:
@@ -909,13 +746,9 @@ class WebDriver(IWebDriver):
                 return
             except Exception as exc:
                 if candidate_driver is not None:
-
                     try:
-
                         candidate_driver.quit()
-
                     except Exception as quit_exc:
-
                         self.logger.warning(
                             f"Failed to quit unsuccessful WebDriver reset attempt: {type(quit_exc).__name__}: {quit_exc}"
                         )
@@ -962,6 +795,10 @@ class WebDriver(IWebDriver):
             # not a flaky page; let it surface instead of reporting it as a
             # partial scrape.
             raise
+        except SiteBlockedError:
+            # Every later page and category would be refused too, so the run
+            # has to stop. Pages already read went through the callback.
+            raise
         except Exception as exc:
             msg = getattr(exc, "msg", None) or str(exc) or repr(exc)
             error = f"{type(exc).__name__}: {msg} (page {progress['page']})"
@@ -998,7 +835,7 @@ class WebDriver(IWebDriver):
             try:
                 started = time.monotonic()
                 result = self._read_page(page_number)
-            except TypeError:
+            except (TypeError, SiteBlockedError):
                 raise
             except Exception as exc:
                 attempt += 1
@@ -1035,51 +872,11 @@ class WebDriver(IWebDriver):
                 read_s=time.monotonic() - started,
                 uptime_s=self._driver_uptime_seconds(),
                 pages_this_driver=self._pages_this_driver,
+                tile_selector=self.product_tile_selector,
             )
             self.logger.log(f"Page stats: {diagnostics.format_stats(stats)}")
         except Exception:
             pass
-
-    def _read_page(
-        self, page_number: int
-    ) -> tuple[list[Any], list[dict[str, Any]], int]:
-        """Wait for, scroll and extract the tiles on the current page."""
-        # Add delay before waiting for products
-        time.sleep(random.uniform(1, 2))
-
-        # Wait for the products to load (either tile markup, see product_tiles)
-        WebDriverWait(self.driver, 15).until(
-            EC.presence_of_element_located((By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR))
-        )
-
-        # A modal dialog locks scrolling, so close it before scrolling
-        self._dismiss_dialogs()
-
-        # Simulate scrolling to load more content
-        self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight / 2)")
-        time.sleep(random.uniform(1, 2))
-        self.driver.execute_script("window.scrollTo(0, document.body.scrollHeight)")
-        time.sleep(random.uniform(1, 2))
-
-        # Get all product tiles
-        product_elements = self._find_product_tiles()
-        product_payloads = []
-        extraction_failures = 0
-        for element in product_elements:
-            try:
-                product_payloads.append(
-                    {
-                        "text": self._extract_text_from_product_element(element),
-                        "urls": self._extract_urls_from_product_element(element),
-                    }
-                )
-            except TimeoutError:
-                extraction_failures += 1
-                self.reload_page()
-            except Exception:
-                extraction_failures += 1
-
-        return product_elements, product_payloads, extraction_failures
 
     def _collect_pages(
         self,

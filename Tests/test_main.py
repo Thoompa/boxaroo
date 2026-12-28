@@ -1,7 +1,7 @@
 import pytest
 from datetime import date
-from Code.contracts import CategoryStatus, ListSize, Supermarket
-from Code.main import main
+from Code.contracts import CategoryStatus, ListSize, SiteBlockedError, Supermarket
+from Code.main import EXIT_BLOCKED, main
 from Code.logger import LoggingLevel
 from Tests.test_helpers import (
     DummyLogger,
@@ -66,8 +66,8 @@ def test_main_does_not_create_webdriver_when_file_handler_init_raises(monkeypatc
         lambda *args, **kwargs: DummyFileHandler(error_on_init=True),
     )
     monkeypatch.setattr(
-        "Code.main.WebDriver",
-        lambda *args, **kwargs: DummyWebDriver(error_on_init=True),
+        "Code.main.web_driver_class_for",
+        lambda supermarket: lambda *args, **kwargs: DummyWebDriver(error_on_init=True),
     )
 
     # WHEN: main() is invoked without an injected web driver
@@ -106,7 +106,9 @@ def test_main_wires_webdriver_constructor_args(monkeypatch, hard_driver_reset):
         captured_kwargs = kwargs
         return DummyWebDriver()
 
-    monkeypatch.setattr("Code.main.WebDriver", capture_web_driver)
+    monkeypatch.setattr(
+        "Code.main.web_driver_class_for", lambda supermarket: capture_web_driver
+    )
     supermarket = DummySupermarket(logger=logger)
     monkeypatch.setattr(
         "Code.main.supermarket_factory", lambda *args, **kwargs: supermarket
@@ -273,7 +275,10 @@ def test_main_uses_category_in_output_file_name_when_category_override_is_set(
         return DummyFileHandler()
 
     monkeypatch.setattr("Code.main.FileHandler", capture_file_handler)
-    monkeypatch.setattr("Code.main.WebDriver", lambda *args, **kwargs: DummyWebDriver())
+    monkeypatch.setattr(
+        "Code.main.web_driver_class_for",
+        lambda supermarket: lambda *args, **kwargs: DummyWebDriver(),
+    )
     monkeypatch.setattr(
         "Code.main.supermarket_factory",
         lambda *args, **kwargs: DummySupermarket(logger=logger),
@@ -695,3 +700,28 @@ def test_main_exits_non_zero_when_a_category_was_only_partly_scraped(monkeypatch
     assert exit_info.value.code == 1
     assert file_handler.saved == [[["A", "$1", "$1 / 1EA", ""]]]
     assert web_driver.called.count(("quit",)) == 1
+
+
+def test_main_exits_with_its_own_code_when_the_site_refuses_us(monkeypatch):
+    # GIVEN: a supermarket that refuses the scraper
+    supermarket = DummySupermarket(
+        categories=["bakery"], get_category_data_error=SiteBlockedError("refused")
+    )
+    monkeypatch.setattr(
+        "Code.main.supermarket_factory", lambda *args, **kwargs: supermarket
+    )
+    web_driver = DummyWebDriver()
+
+    # WHEN: a run is started
+    with pytest.raises(SystemExit) as exit_info:
+        main(
+            supermarket=Supermarket.COLES,
+            file_handler=DummyFileHandler(),
+            logger=DummyLogger(),
+            web_driver=web_driver,
+        )
+
+    # THEN: a batch can tell the refusal from an ordinary failure, and the
+    # browser is closed
+    assert exit_info.value.code == EXIT_BLOCKED
+    assert ("quit",) in web_driver.called
