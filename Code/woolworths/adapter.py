@@ -14,13 +14,13 @@ import os
 from Code.category_list_service import CategoryListService
 from Code.contracts import (
     CategoryData,
+    IProductParser,
     ISuperMarket,
     ListSize,
     RowSink,
 )
-from Code.woolworths_category_data_normaliser import WoolworthsCategoryDataNormaliser
-from Code.woolworths_category_source import WoolworthsCategorySource
-from Code.product_parser import IProductParser
+from Code.woolworths.category_data_normaliser import WoolworthsCategoryDataNormaliser
+from Code.woolworths.category_source import WoolworthsCategorySource
 from Code.file_handler import IFileHandler
 from Code.logger import ILogger
 from Code.web_driver import IWebDriver

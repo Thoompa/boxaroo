@@ -10,13 +10,18 @@ Ownership:
 import os
 
 from Code.category_list_service import CategoryListService
-from Code.coles_category_data_normaliser import ColesCategoryDataNormaliser
-from Code.coles_category_source import ColesCategorySource
-from Code.coles_config import load_coles_postcode
-from Code.contracts import CategoryData, ISuperMarket, ListSize, RowSink
+from Code.coles.category_data_normaliser import ColesCategoryDataNormaliser
+from Code.coles.category_source import ColesCategorySource
+from Code.coles.config import load_coles_postcode
+from Code.contracts import (
+    CategoryData,
+    IProductParser,
+    ISuperMarket,
+    ListSize,
+    RowSink,
+)
 from Code.file_handler import IFileHandler
 from Code.logger import ILogger
-from Code.product_parser import IProductParser
 from Code.web_driver import IWebDriver
 
 

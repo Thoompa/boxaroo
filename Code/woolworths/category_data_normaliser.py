@@ -3,7 +3,7 @@ import re
 
 from Code.category_data_normaliser import CategoryDataNormaliser
 from Code.logger import ILogger
-from Code.product_parser import IProductParser
+from Code.contracts import IProductParser
 from Code.web_driver import IWebDriver
 
 # The stockcode is in the product link (/shop/productdetails/<stockcode>/<slug>)

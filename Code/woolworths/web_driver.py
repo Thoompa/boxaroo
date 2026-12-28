@@ -18,7 +18,7 @@ from selenium_stealth import stealth
 
 from Code import diagnostics
 from Code.web_driver import WebDriver
-from Code.woolworths_product_tiles import (
+from Code.woolworths.product_tiles import (
     PRODUCT_GRID_TILE_SELECTOR,
     PRODUCT_TILE_SELECTOR,
 )
@@ -187,7 +187,7 @@ class WoolworthsWebDriver(WebDriver):
         # Add delay before waiting for products
         time.sleep(random.uniform(1, 2))
 
-        # Wait for the products to load (either tile markup, see woolworths_product_tiles)
+        # Wait for the products to load (either tile markup, see product_tiles.py)
         self._wait_until(
             EC.presence_of_element_located((By.CSS_SELECTOR, PRODUCT_TILE_SELECTOR)),
             timeout=15,

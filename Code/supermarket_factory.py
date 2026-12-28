@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-from Code.coles import Coles
-from Code.coles_web_driver import ColesWebDriver
+from Code.coles.adapter import Coles
+from Code.coles.web_driver import ColesWebDriver
 from Code.contracts import (
+    IProductParser,
     ISuperMarket,
     IWebDriver,
     Supermarket,
 )
 from Code.file_handler import IFileHandler
 from Code.logger import ILogger
-from Code.product_parser import IProductParser
 from Code.web_driver import WebDriver
-from Code.woolworths import Woolworths
-from Code.woolworths_web_driver import WoolworthsWebDriver
+from Code.woolworths.adapter import Woolworths
+from Code.woolworths.web_driver import WoolworthsWebDriver
 
 __all__ = [
     "ISuperMarket",

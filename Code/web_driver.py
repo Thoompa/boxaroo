@@ -746,13 +746,9 @@ class WebDriver(IWebDriver):
                 return
             except Exception as exc:
                 if candidate_driver is not None:
-
                     try:
-
                         candidate_driver.quit()
-
                     except Exception as quit_exc:
-
                         self.logger.warning(
                             f"Failed to quit unsuccessful WebDriver reset attempt: {type(quit_exc).__name__}: {quit_exc}"
                         )

@@ -9,7 +9,7 @@ import pytest
 
 from Code import failure_capture
 from Code.contracts import ILogger
-from Code.woolworths_web_driver import WoolworthsWebDriver
+from Code.woolworths.web_driver import WoolworthsWebDriver
 
 FAILURE_DIR = Path(__file__).resolve().parent.parent / "Logs" / "live-test-failures"
 

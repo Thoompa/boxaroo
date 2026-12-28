@@ -17,7 +17,7 @@ from Code.list_size_help import (
     load_performance_profile,
 )
 from Code.logger import Logger
-from Code.product_parser import ProductParser
+from Code.woolworths.product_parser import ProductParser
 from Code.scrape_coordinator import RunSummary, ScrapeCoordinator
 from Code.supermarket_factory import (
     ISuperMarket,

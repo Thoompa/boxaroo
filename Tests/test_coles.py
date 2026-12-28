@@ -6,11 +6,11 @@ import json
 import pytest
 from selenium.webdriver.chrome.options import Options
 
-import Code.coles as coles_module
-from Code.coles import Coles
-from Code.coles_category_data_normaliser import ColesCategoryDataNormaliser
-from Code.coles_config import load_coles_postcode
-from Code.coles_web_driver import ColesWebDriver
+import Code.coles.adapter as coles_module
+from Code.coles.adapter import Coles
+from Code.coles.category_data_normaliser import ColesCategoryDataNormaliser
+from Code.coles.config import load_coles_postcode
+from Code.coles.web_driver import ColesWebDriver
 from Code.contracts import CategoryStatus, Supermarket
 from Code.supermarket_factory import supermarket_factory, web_driver_class_for
 from Tests.test_helpers import (

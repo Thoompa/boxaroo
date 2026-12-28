@@ -14,10 +14,11 @@ from pathlib import Path
 
 import pytest
 
-from Code import web_driver, woolworths_category_source
-from Code.product_parser import ProductParser
-from Code.woolworths_product_tiles import PRODUCT_GRID_TILE_SELECTOR
-from Code.woolworths_web_driver import WoolworthsWebDriver
+from Code import web_driver
+from Code.woolworths import category_source as woolworths_category_source
+from Code.woolworths.product_parser import ProductParser
+from Code.woolworths.product_tiles import PRODUCT_GRID_TILE_SELECTOR
+from Code.woolworths.web_driver import WoolworthsWebDriver
 from Tests.test_helpers import (
     DummyLogger,
     make_woolworths_category_data_normaliser,

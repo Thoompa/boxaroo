@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from Code.product_parser import ProductParser
+from Code.woolworths.product_parser import ProductParser
 from Tests.test_helpers import DummyLogger
 
 TILE_DIR = Path(__file__).parent / "fixtures" / "tiles"

@@ -1,6 +1,6 @@
 import pytest
 from selenium.common.exceptions import TimeoutException, WebDriverException
-from Code.woolworths_web_driver import WoolworthsWebDriver
+from Code.woolworths.web_driver import WoolworthsWebDriver
 import Code.web_driver as web_driver_module
 from Tests.test_helpers import (
     DummyCloseButton,

@@ -18,11 +18,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
 from Code.logger import ILogger  # noqa: E402
-from Code.woolworths_product_tiles import (  # noqa: E402
+from Code.woolworths.product_tiles import (  # noqa: E402
     PRODUCT_GRID_SELECTOR,
     PRODUCT_TILE_SELECTOR,
 )
-from Code.woolworths_web_driver import WoolworthsWebDriver  # noqa: E402
+from Code.woolworths.web_driver import WoolworthsWebDriver  # noqa: E402
 
 FIXTURE_DIR = PROJECT_ROOT / "Tests" / "fixtures" / "dom"
 BASE_URL = "https://www.woolworths.com.au"

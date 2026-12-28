@@ -14,12 +14,13 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
-from Code import coles_web_driver, web_driver
+from Code import web_driver
+from Code.coles import web_driver as coles_web_driver
 from Code.category_list_service import CategoryListService
-from Code.coles import Coles
-from Code.coles_category_data_normaliser import ColesCategoryDataNormaliser
-from Code.coles_category_source import ColesCategorySource
-from Code.coles_web_driver import ColesWebDriver
+from Code.coles.adapter import Coles
+from Code.coles.category_data_normaliser import ColesCategoryDataNormaliser
+from Code.coles.category_source import ColesCategorySource
+from Code.coles.web_driver import ColesWebDriver
 from Code.contracts import ListSize
 from Code.file_handler import FileHandler
 from Code.scrape_coordinator import ScrapeCoordinator
