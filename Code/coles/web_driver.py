@@ -13,6 +13,8 @@ retries, pagination and random pauses are shared, in `Code/web_driver.py`.
 """
 
 import math
+import os
+import platform
 import random
 import time
 from typing import Any
@@ -26,6 +28,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.common.by import By
+from selenium_stealth import stealth
 
 from Code.contracts import SiteBlockedError
 from Code.web_driver import WebDriver
@@ -109,6 +112,22 @@ class ColesWebDriver(WebDriver):
                 "prefs", {"profile.managed_default_content_settings.images": 2}
             )
 
+    def _prepare_driver(self) -> None:
+            platform_name = os.getenv(
+                "SELENIUM_STEALTH_PLATFORM", f"Linux {platform.machine()}"
+            )
+    
+            # Apply selenium-stealth
+            stealth(
+                self.driver,
+                languages=["en-US", "en"],
+                vendor="Google Inc.",
+                platform=platform_name,
+                webgl_vendor="Intel Inc.",
+                renderer="Intel Iris OpenGL Engine",
+                fix_hairline=True,
+            )
+    
     def _is_blocked(self) -> bool:
         return self.driver.execute_script(BLOCKED_SCRIPT) is True
 
